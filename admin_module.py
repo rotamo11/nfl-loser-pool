@@ -731,10 +731,19 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                         picks_lbl.text = "Processing..."
                         try:
                             text = await read_csv_upload(e)
+                            admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
+                            admin_name = (admin_row.get("username") or "Admin").strip()
+                            csv_actor = f"{admin_name} (CSV Upload)"
+
                             def run_imp():
                                 reader = csv.DictReader(io.StringIO(text))
                                 reader.fieldnames = [h.strip().lower() for h in (reader.fieldnames or [])]
                                 email_map = {u["email"].strip().lower(): str(u["id"]) for u in cache["users"] if u.get("email")}
+                                existing_keys = {
+                                    (str(p["user_id"]), p["game_type"], int(p["week"]), (p["team_picked"] or "").strip().upper())
+                                    for p in cache["picks"]
+                                }
+                                now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                 ins, skip = [], 0
                                 for row in reader:
                                     uid = email_map.get((row.get("email") or "").strip().lower())
@@ -742,9 +751,24 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                         skip += 1
                                         continue
                                     gtype = "2nd_Chance" if (row.get("game_type") or "").strip().lower() in ["2nd_chance", "2nd chance", "2ndchance"] else "Main"
-                                    wk, tm, st = int(str(row["week"]).strip()), str(row["team_picked"]).strip().upper(), (row.get("pick_state") or "Finalized").strip()
-                                    supabase.table("user_picks").delete().eq("user_id", uid).eq("game_type", gtype).eq("week", wk).eq("team_picked", tm).execute()
-                                    ins.append({"user_id": uid, "game_type": gtype, "week": wk, "team_picked": tm, "pick_state": st})
+                                    wk = int(str(row["week"]).strip())
+                                    tm = str(row["team_picked"]).strip().upper()
+                                    st = (row.get("pick_state") or "Finalized").strip()
+
+                                    if (uid, gtype, wk, tm) in existing_keys:
+                                        skip += 1
+                                        continue
+
+                                    existing_keys.add((uid, gtype, wk, tm))
+                                    ins.append({
+                                        "user_id": uid,
+                                        "game_type": gtype,
+                                        "week": wk,
+                                        "team_picked": tm,
+                                        "pick_state": st,
+                                        "updated_at": now_iso,
+                                        "updated_by": csv_actor,
+                                    })
                                 if ins:
                                     supabase.table("user_picks").insert(ins).execute()
                                 cache["picks"] = supabase.table("user_picks").select("*").execute().data or []
