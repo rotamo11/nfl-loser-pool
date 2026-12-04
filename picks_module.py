@@ -82,7 +82,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
     current_week = get_current_nfl_week()
     start_week = 6 if pool_slug == "2nd_Chance" else 1
 
-    if "selected_week" not in app.storage.user or app.storage.user["selected_week"] < start_week:
+    saved_sel = app.storage.user.get("selected_week")
+    if saved_sel is None or saved_sel < start_week or saved_sel == current_week - 1:
         app.storage.user["selected_week"] = max(start_week, current_week)
 
     u_res, pool_regs, initial_picks, all_matches = await asyncio.gather(
@@ -196,7 +197,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
 
     # Line 3: Enclosed Rectangle Week Selector with "(present)" tag
     week_opts = {
-        w: f"{get_week_label(w)} (present)" if w == current_week else get_week_label(w)
+        w: f"{get_week_label(w)} (current)" if w == current_week else get_week_label(w)
         for w in range(start_week, 23)
     }
 
