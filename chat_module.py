@@ -128,8 +128,8 @@ async def render_chat_view(supabase, user):
                             ui.button(icon="reply", on_click=start_reply).props("flat round dense size=xs").tooltip("Quote & Reply")
 
                             with ui.button(icon="add_reaction").props("flat round dense size=sm").tooltip("React"):
-                                with ui.menu().classes("p-2.5 rounded-xl shadow-xl"):
-                                    with ui.grid(columns=5).classes("gap-2"):
+                                with ui.menu().classes("p-1.5 rounded-xl shadow-xl"):
+                                    with ui.grid(columns=5).classes("gap-1"):
                                         for em in REACTION_EMOJIS:
                                             ui.button(
                                                 em,
@@ -170,7 +170,7 @@ async def render_chat_view(supabase, user):
 
     message_feed()
     with ui.element("div"):
-        ui.timer(45.0, message_feed.refresh)
+        ui.timer(60.0, message_feed.refresh)
 
     reply_banner()
 
