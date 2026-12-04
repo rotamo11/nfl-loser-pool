@@ -49,9 +49,9 @@ async def render_chat_view(supabase, user):
     reply_state = {"id": None, "preview": ""}
 
     with ui.row().classes("w-full items-center justify-between mb-3"):
-        with ui.column().classes("gap-0"):
+        with ui.column().classes("gap-0.5"):
             ui.label("League Trash Talk & Chat").classes("text-xl font-black")
-            ui.label("Open to all Main & 2nd Chance players.").classes("text-xs opacity-70")
+            ui.label("Open to all Main & 2nd Chance players. Please be mindful of whether the deadline has passed when discussing picks.").classes("text-xs opacity-75")
         ui.button("Refresh", icon="refresh", on_click=lambda: message_feed.refresh()).props("flat dense size=sm")
 
     box_bg = "bg-slate-950/60 border-slate-700" if is_dark else "bg-slate-50 border-slate-200"
@@ -142,18 +142,18 @@ async def render_chat_view(supabase, user):
                                     message_feed.refresh()
                                 ui.button(icon="delete", on_click=delete_msg).props("flat round dense size=xs color=red")
 
-                        with ui.element("div").classes(f"px-3 py-2 rounded-xl max-w-[82%] text-xs md:text-sm shadow-sm {bubble_cls}"):
+                        with ui.element("div").classes(f"px-3.5 py-2.5 rounded-xl max-w-[85%] text-sm md:text-base shadow-sm {bubble_cls}"):
                             if quoted_txt:
                                 quote_box = "bg-black/20 border-white/50 text-white/90" if is_mine else (
                                     "bg-slate-900/70 border-blue-400 text-slate-300" if is_dark else "bg-slate-100 border-blue-600 text-slate-600"
                                 )
-                                with ui.element("div").classes(f"px-2 py-1 mb-1.5 rounded border-l-2 text-[11px] italic {quote_box}"):
+                                with ui.element("div").classes(f"px-2.5 py-1 mb-1.5 rounded border-l-2 text-xs italic {quote_box}"):
                                     ui.label(quoted_txt)
                             ui.label(body_txt).classes("whitespace-pre-wrap break-words")
 
                         active_rx = [(em, uids) for em, uids in rx_map.items() if uids]
                         if active_rx:
-                            with ui.row().classes("items-center gap-1 mt-0.5 flex-wrap"):
+                            with ui.row().classes("items-center gap-1.5 mt-1 flex-wrap"):
                                 for em, uids in active_rx:
                                     i_reacted = current_user_id in uids
                                     pill_cls = (
@@ -164,18 +164,18 @@ async def render_chat_view(supabase, user):
                                     ui.button(
                                         f"{em} {len(uids)}",
                                         on_click=lambda _e, m_id=mid, r_map=rx_map, emo=em: toggle_reaction(m_id, r_map, emo),
-                                    ).props("flat dense no-caps size=xs").classes(f"px-1.5 py-0 rounded-full border text-[11px] font-bold {pill_cls}")
+                                    ).props("flat dense no-caps size=sm").classes(f"px-2 py-0.5 rounded-full border text-sm font-bold {pill_cls}")
 
             scroll.scroll_to(percent=1.0)
 
     message_feed()
     with ui.element("div"):
-        ui.timer(15.0, message_feed.refresh)
+        ui.timer(45.0, message_feed.refresh)
 
     reply_banner()
 
-    with ui.row().classes("w-full items-center gap-2 mt-2 no-wrap"):
-        msg_in = ui.input(placeholder="Write a message to the league...").classes("flex-1").props("outlined dense")
+    with ui.row().classes("w-full items-end gap-2 mt-2 no-wrap"):
+        msg_in = ui.textarea(placeholder="Write a message to the league... (Enter to send, Shift+Enter for new line)").classes("flex-1 text-sm md:text-base").props("outlined dense autogrow rows=1")
 
         def send_message():
             txt = (msg_in.value or "").strip()
@@ -200,5 +200,5 @@ async def render_chat_view(supabase, user):
             except Exception as err:
                 ui.notify(f"Chat send error: {err}", type="negative", timeout=8000)
 
-        msg_in.on("keydown.enter", send_message)
-        ui.button("Send", icon="send", on_click=send_message, color="primary").classes("font-bold px-4")
+        msg_in.on("keydown.enter.exact.prevent", send_message)
+        ui.button("Send", icon="send", on_click=send_message, color="primary").classes("font-bold px-4 h-10")
