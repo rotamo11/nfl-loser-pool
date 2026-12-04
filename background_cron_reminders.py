@@ -68,8 +68,9 @@ def resolve_week_default_info(supabase: Client, current_week: int) -> tuple[str,
     if current_week in def_map:
         return def_map[current_week], True
     prior = [w for w in sorted(def_map.keys(), reverse=True) if w < current_week]
-    if prior:
-        return def_map[prior], False
+    first_prior = next(iter(prior), None)
+    if first_prior is not None:
+        return def_map[first_prior], False
     return "NONE SET", False
 
 def main():
