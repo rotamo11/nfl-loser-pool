@@ -134,7 +134,7 @@ async def render_chat_view(supabase, user):
                                             ui.button(
                                                 em,
                                                 on_click=lambda _e, m_id=mid, r_map=rx_map, emo=em: toggle_reaction(m_id, r_map, emo),
-                                            ).props("flat dense no-caps").classes("p-2 min-w-[52px] min-h-[52px] rounded-lg leading-none").style("font-size: 32px;")
+                                            ).props("flat dense no-caps").classes("p-2 min-w-[52px] min-h-[52px] rounded-lg leading-none").style("font-size: 20px;")
 
                             if is_mine or is_admin:
                                 def delete_msg(m_id=mid):
@@ -164,7 +164,7 @@ async def render_chat_view(supabase, user):
                                     ui.button(
                                         f"{em} {len(uids)}",
                                         on_click=lambda _e, m_id=mid, r_map=rx_map, emo=em: toggle_reaction(m_id, r_map, emo),
-                                    ).props("flat dense no-caps").classes(f"px-2.5 py-1 rounded-full border font-bold leading-none {pill_cls}").style("font-size: 20px;")
+                                    ).props("flat dense no-caps").classes(f"px-2.5 py-1 rounded-full border font-bold leading-none {pill_cls}").style("font-size: 14px;")
 
             scroll.scroll_to(percent=1.0)
 
