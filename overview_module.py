@@ -110,7 +110,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
     is_adm = False if is_masquerading else bool(app.storage.user.get("is_admin_cached", False))
 
     week_opts = {
-        w: f"{get_week_full_label(w)} (present)" if w == current_week else get_week_full_label(w)
+        w: f"{get_week_full_label(w)} (current)" if w == current_week else get_week_full_label(w)
         for w in visible_weeks
     }
     with ui.row().classes("w-full items-center justify-between gap-2 mb-3 flex-wrap"):
