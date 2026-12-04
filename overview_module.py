@@ -140,7 +140,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
         <style>
             .dist-grid-dynamic {
                 display: grid;
-                grid-template-columns: repeat(5, minmax(0, 1fr));
+                grid-template-columns: repeat(min(var(--cols, 5), 5), minmax(0, 1fr));
                 gap: 0.35rem;
                 width: 100%;
             }
@@ -158,6 +158,51 @@ async def render_overview_view(supabase, user, pool_slug: str):
         target_w = dist_week_select.value
         admin_override = bool(app.storage.user.get("admin_reveal_override", False))
 
+    @ui.refreshable
+    def overview_body():
+        target_w = dist_week_select.value
+        admin_override = bool(app.storage.user.get("admin_reveal_override", False))
+
+        # --- POOL-SPECIFIC COLOR-BRANDED WEEKLY SUMMARY ---
+        wk_title = get_week_full_label(target_w)
+        wrong_wk = sum(
+            1 for uid in enrolled_uid_set
+            for p in picks_by_user.get(uid, {}).get(target_w, [])
+            if p.get("pick_state") == "Incorrect"
+        )
+
+        elim_this_wk = 0
+        thresh = 1 if pool_slug == "2nd_Chance" else 2
+        for r in regs:
+            if r.get("bracket_status") != "Eliminated":
+                continue
+            uid = str(r["user_id"])
+            u_wk_map = picks_by_user.get(uid, {})
+            losses_up_to = sum(
+                1 for w_idx, p_list in u_wk_map.items() if w_idx <= target_w
+                for p in p_list if p.get("pick_state") == "Incorrect"
+            )
+            losses_before = sum(
+                1 for w_idx, p_list in u_wk_map.items() if w_idx < target_w
+                for p in p_list if p.get("pick_state") == "Incorrect"
+            )
+            if losses_before < thresh and losses_up_to >= thresh:
+                elim_this_wk += 1
+
+        loser_cnt = sum(1 for r in regs if r.get("bracket_status") == "Loser Bracket")
+        winner_cnt = sum(1 for r in regs if r.get("bracket_status") == "Winner Bracket")
+        elim_cnt = sum(1 for r in regs if r.get("bracket_status") == "Eliminated")
+
+        brand_hex = "#974706" if pool_slug == "2nd_Chance" else "#1d3d70"
+        with ui.card().classes("w-full p-3.5 mb-3 text-white shadow-none").style(f"background-color: {brand_hex};"):
+            ui.label(f"{wk_title} Summary - {pool_label} Pool").classes("font-black text-sm md:text-base mb-1")
+            ui.label(f"Wrong Picks This Week: {wrong_wk}").classes("text-xs font-bold")
+            ui.label(f"Players Eliminated This Week: {elim_this_wk}").classes("text-xs font-bold mb-1")
+            if pool_slug == "2nd_Chance":
+                ui.label(f"Loser Bracket: {loser_cnt}  |  Eliminated: {elim_cnt}").classes("text-xs font-extrabold opacity-90")
+            else:
+                ui.label(f"Loser Bracket: {loser_cnt}  |  Winner Bracket: {winner_cnt}  |  Eliminated: {elim_cnt}").classes("text-xs font-extrabold opacity-90")
+        
         dist_border = "border-amber-500/40" if pool_slug == "2nd_Chance" else "border-blue-500/40"
         with ui.card().classes(f"w-full p-3 mb-4 border {dist_border} shadow-none"):
             ui.label(f"{get_week_full_label(target_w)} Pick Distribution").classes("text-sm font-extrabold mb-1")
