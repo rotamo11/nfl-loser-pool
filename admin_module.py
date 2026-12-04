@@ -479,13 +479,18 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     for p in week_picks:
                         raw_t = (p.get("team_picked") or "").upper().strip()
                         base_t = raw_t.replace("_SO", "")
+                        cur_state = p.get("pick_state")
+
                         if base_t == "BYE":
-                            supabase.table("user_picks").update({"pick_state": "Correct"}).eq("id", p["id"]).execute()
+                            if cur_state in ["Finalized", "Correct", "Incorrect"]:
+                                supabase.table("user_picks").update({"pick_state": "Correct"}).eq("id", p["id"]).execute()
                         elif base_t in pending_teams:
-                            supabase.table("user_picks").update({
-                                "pick_state": "Finalized",
-                                "team_picked": base_t,
-                            }).eq("id", p["id"]).execute()
+                            # Only revert previously scored picks back to Finalized; never touch Confirmed picks
+                            if cur_state in ["Correct", "Incorrect"] or raw_t.endswith("_SO"):
+                                supabase.table("user_picks").update({
+                                    "pick_state": "Finalized",
+                                    "team_picked": base_t,
+                                }).eq("id", p["id"]).execute()
                         elif base_t in losers_set:
                             final_t = f"{base_t}_SO" if base_t in shutouts_set else base_t
                             supabase.table("user_picks").update({
