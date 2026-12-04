@@ -127,14 +127,14 @@ async def render_chat_view(supabase, user):
 
                             ui.button(icon="reply", on_click=start_reply).props("flat round dense size=xs").tooltip("Quote & Reply")
 
-                            with ui.button(icon="add_reaction").props("flat round dense size=xs").tooltip("React"):
-                                with ui.menu().classes("p-2 rounded-xl shadow-xl"):
-                                    with ui.grid(columns=5).classes("gap-1.5"):
+                            with ui.button(icon="add_reaction").props("flat round dense size=sm").tooltip("React"):
+                                with ui.menu().classes("p-2.5 rounded-xl shadow-xl"):
+                                    with ui.grid(columns=5).classes("gap-2"):
                                         for em in REACTION_EMOJIS:
                                             ui.button(
                                                 em,
                                                 on_click=lambda _e, m_id=mid, r_map=rx_map, emo=em: toggle_reaction(m_id, r_map, emo),
-                                            ).props("flat dense no-caps").classes("text-2xl p-1.5 min-w-[44px] min-h-[44px] rounded-lg")
+                                            ).props("flat dense no-caps").classes("p-2 min-w-[52px] min-h-[52px] rounded-lg leading-none").style("font-size: 32px;")
 
                             if is_mine or is_admin:
                                 def delete_msg(m_id=mid):
@@ -164,7 +164,7 @@ async def render_chat_view(supabase, user):
                                     ui.button(
                                         f"{em} {len(uids)}",
                                         on_click=lambda _e, m_id=mid, r_map=rx_map, emo=em: toggle_reaction(m_id, r_map, emo),
-                                    ).props("flat dense no-caps size=sm").classes(f"px-2 py-0.5 rounded-full border text-sm font-bold {pill_cls}")
+                                    ).props("flat dense no-caps").classes(f"px-2.5 py-1 rounded-full border font-bold leading-none {pill_cls}").style("font-size: 20px;")
 
             scroll.scroll_to(percent=1.0)
 
