@@ -93,7 +93,19 @@ async def render_picks_view(supabase, user, pool_slug: str):
     )
 
     user_row = next(iter(u_res), {})
-    current_user_name = user_row.get("username") or "Player"
+    current_user_name = (user_row.get("username") or "Player").strip()
+
+    masq_uid = app.storage.user.get("masquerade_uid")
+    if masq_uid:
+        real_admin_name = app.storage.user.get("real_admin_username")
+        if not real_admin_name:
+            real_email = (app.storage.user.get("user_email") or "").strip().lower()
+            adm_rows = supabase.table("users").select("username").eq("email", real_email).execute().data or []
+            real_admin_name = (next(iter(adm_rows), {}).get("username") or next(iter(real_email.split("@")), "Admin")).strip()
+            app.storage.user["real_admin_username"] = real_admin_name
+        actor_label = f"{real_admin_name} (Masquerade)"
+    else:
+        actor_label = current_user_name
 
     active_reg = next((r for r in pool_regs if str(r["user_id"]) == user_id), None)
     current_status = active_reg.get("bracket_status", "Not Enrolled") if active_reg else "Not Enrolled"
@@ -230,6 +242,12 @@ async def render_picks_view(supabase, user, pool_slug: str):
         matches = [m for m in all_matches if m["week"] == target_week]
         matches = sorted(matches, key=lambda m: (0, str(m["kickoff_time"]), m["id"]) if m.get("kickoff_time") else (1, "", m["id"]))
 
+        now_et = datetime.datetime.now(ET_ZONE)
+        week_sunday_noon = (SEASON_START_WEDNESDAY + datetime.timedelta(days=(target_week - 1) * 7 + 4)).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        )
+        weekly_deadline_passed = (target_week < current_week) or (target_week == current_week and now_et >= week_sunday_noon)
+        
         max_picks = 1 if target_week <= 14 else (2 if target_week <= 18 else max(1, len(matches)))
         finalized_picks = [p for p in week_picks if p["pick_state"] in ["Finalized", "Correct", "Incorrect"]]
         confirmed_picks = [p for p in week_picks if p["pick_state"] == "Confirmed"]
@@ -250,18 +268,16 @@ async def render_picks_view(supabase, user, pool_slug: str):
             for m in matches:
                 away, home = m["away_team"].upper(), m["home_team"].upper()
                 kickoff_raw = m.get("kickoff_time")
-                is_locked, is_early = (target_week < current_week), False
+                is_locked = weekly_deadline_passed
+                is_early = False
                 time_label = "TBD (Flex Scheduling Pending)"
 
                 if kickoff_raw:
                     dt_naive = datetime.datetime.fromisoformat(str(kickoff_raw).replace(" ", "T")[:19])
                     dt_et = dt_naive.replace(tzinfo=ET_ZONE)
-                    if target_week == current_week and datetime.datetime.now(ET_ZONE) >= dt_et:
+                    if target_week == current_week and now_et >= dt_et:
                         is_locked = True
-                    sunday_noon = dt_et.replace(hour=12, minute=0, second=0)
-                    while sunday_noon.weekday() != 6:
-                        sunday_noon -= datetime.timedelta(days=1)
-                    if target_week == current_week and dt_et < sunday_noon:
+                    if target_week == current_week and dt_et < week_sunday_noon:
                         is_early = True
                     time_label = dt_et.strftime("%a %-m/%-d/%y %-I:%M %p ET")
 
@@ -329,6 +345,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                         "week": target_week,
                                         "team_picked": t,
                                         "pick_state": state,
+                                        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                        "updated_by": actor_label,
                                     }).execute()
                                     ui.notify(f"Pick {state}: {t}!", type="positive")
                                     matchup_board.refresh()
@@ -366,6 +384,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                                     "week": target_week,
                                                     "team_picked": t,
                                                     "pick_state": "Finalized",
+                                                    "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                                    "updated_by": actor_label,
                                                 }).execute()
                                                 dialog.close()
                                                 ui.notify(f"{t} Finalized!", type="positive")
@@ -401,7 +421,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                 ).classes("flex-1 text-xs font-bold")
 
                     if is_locked:
-                        ui.label(f"🔒 Deadline or Kickoff Passed ({time_label})").classes("text-xs text-red-500 font-semibold mt-1")
+                        ui.label(f"🔒 {time_label} - Deadline Has Passed").classes("text-xs text-red-500 font-semibold mt-1")
                     else:
                         ui.label(f"{time_label}").classes("text-xs text-gray-500 dark:text-gray-400 mt-1")
 
@@ -411,7 +431,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
         db_bye_this_week = next((p for p in week_picks if p["team_picked"].upper() == "BYE"), None)
         bye_finalized_this_week = db_bye_this_week and db_bye_this_week["pick_state"] in ["Finalized", "Correct", "Incorrect"]
         slots_full_without_bye = (max_picks > 1) and (len(draft_picks) >= max_picks) and not db_bye_this_week
-        bye_disabled = (target_week < current_week) or is_week_finalized or slots_full_without_bye
+        bye_disabled = weekly_deadline_passed or is_week_finalized or slots_full_without_bye
 
         if bye_finalized_this_week:
             ui.button("🔒 BYE Finalized for This Week", color="green").props("disable unelevated").classes("w-full font-bold")
@@ -432,6 +452,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                         "week": target_week,
                         "team_picked": "BYE",
                         "pick_state": "Confirmed",
+                        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        "updated_by": actor_label,
                     }).execute()
                     ui.notify("BYE Confirmed (Editable).", type="positive")
                     matchup_board.refresh()
@@ -462,6 +484,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                     "week": target_week,
                                     "team_picked": "BYE",
                                     "pick_state": "Finalized",
+                                    "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                    "updated_by": actor_label,
                                 }).execute()
                                 dlg.close()
                                 ui.notify("BYE Finalized!", type="positive")
