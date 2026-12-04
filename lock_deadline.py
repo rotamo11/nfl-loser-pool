@@ -28,8 +28,9 @@ def get_or_carryover_default_team(supabase: Client, current_week: int) -> str | 
         return def_map[current_week]
 
     prior_weeks = [w for w in sorted(def_map.keys(), reverse=True) if w < current_week]
-    if prior_weeks:
-        inherited_team = def_map[prior_weeks]
+    first_prior = next(iter(prior_weeks), None)
+    if first_prior is not None:
+        inherited_team = def_map[first_prior]
         supabase.table("default_picks").upsert({
             "week": current_week,
             "team": inherited_team,
