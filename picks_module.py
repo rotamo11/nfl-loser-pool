@@ -102,7 +102,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
         real_admin_email = (app.storage.user.get("user_email") or "").strip().lower()
         if not real_admin_email:
             real_admin_email = "admin@user"
-        actor_label = f"{real_admin_email} (Masquerade)"
+        actor_label = f"{real_admin_email}_masq"
     else:
         actor_label = current_user_email
 
