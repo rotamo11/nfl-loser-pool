@@ -86,8 +86,8 @@ def main():
     if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
         now_et = datetime.datetime.now(ET_ZONE)
         # Allow Thursday 11 AM/12 PM ET window or Sunday 8 AM/9 AM ET window
-        valid_thu = (now_et.weekday() == 3 and now_et.hour in (11, 12))
-        valid_sun = (now_et.weekday() == 6 and now_et.hour in (8, 9))
+        valid_thu = (now_et.weekday() == 3 and now_et.hour == 11)
+        valid_sun = (now_et.weekday() == 6 and now_et.hour == 8)
         if not (valid_thu or valid_sun):
             print(f"Skipping off-timezone UTC cron slot (Current ET: {now_et.strftime('%a %I:%M %p %Z')}).")
             return
@@ -133,44 +133,78 @@ def main():
             except Exception as e:
                 print(f"Admin push failed for {adm_name}: {e}")
 
-    # --- 2. PLAYER MISSING PICK REMINDERS ---
+    # --- 2. PLAYER PICK REMINDERS (MISSING & UNFINALIZED CONFIRMED PICKS) ---
     regs = supabase.table("tournament_registrations").select(
         "user_id, game_type, is_enrolled, bracket_status"
     ).eq("is_enrolled", True).neq("bracket_status", "Eliminated").execute().data or []
 
     week_picks = supabase.table("user_picks").select(
-        "user_id, game_type"
+        "user_id, game_type, team_picked, pick_state"
     ).eq("week", current_week).execute().data or []
 
     matches = supabase.table("nfl_schedule").select("id").eq("week", current_week).execute().data or []
     required_count = get_required_picks(current_week, len(matches))
 
-    missing_by_user = {}
+    # Track per-user status across pools: {"missing": [pool_labels], "confirmed": [(pool_label, [teams])]}
+    reminders_by_user = {}
     for r in regs:
         uid = str(r["user_id"])
         gtype = r["game_type"]
-        user_week_picks = [p for p in week_picks if str(p["user_id"]) == uid and p["game_type"] == gtype]
-        if len(user_week_picks) < required_count:
-            missing_by_user.setdefault(uid, []).append(gtype.replace("_", " "))
+        pool_lbl = gtype.replace("_", " ")
+        u_wk = [p for p in week_picks if str(p["user_id"]) == uid and p["game_type"] == gtype]
+        conf_teams = [(p.get("team_picked") or "").replace("_SO", "").upper() for p in u_wk if p.get("pick_state") == "Confirmed"]
+
+        if conf_teams:
+            reminders_by_user.setdefault(uid, {"missing": [], "confirmed": []})["confirmed"].append((pool_lbl, conf_teams))
+        if len(u_wk) < required_count:
+            reminders_by_user.setdefault(uid, {"missing": [], "confirmed": []})["missing"].append(pool_lbl)
 
     sent_emails, sent_pushes = 0, 0
+    default_note = f" ({default_team})" if default_team != "NONE SET" else ""
 
-    for uid, missing_pools in missing_by_user.items():
+    for uid, info in reminders_by_user.items():
         u = user_map.get(uid)
         if not u:
             continue
 
         uname = u.get("username") or "Player"
-        pools_label = " & ".join(missing_pools)
+        missing_pools = info["missing"]
+        confirmed_entries = info["confirmed"]
+
+        sections = []
+        push_parts = []
+
+        if confirmed_entries:
+            conf_summary = ", ".join(f"{pl}: {' & '.join(tms)}" for pl, tms in confirmed_entries)
+            sections.append(
+                f"Your Confirmed pick(s) for Week {current_week} ({conf_summary}) are saved.\n"
+                f"You can Finalize now to lock in your pick(s) and immediately see everyone else's picks, "
+                f"or leave them Confirmed so you can continue making edits until Sunday at NOON ET (or by kickoff of an earlier game)."
+            )
+            push_parts.append(
+                f"Confirmed Week {current_week} pick ({conf_summary}): Finalize now to lock in & reveal league picks, "
+                f"or leave Confirmed to edit until Sunday NOON ET / game kickoff."
+            )
+
+        if missing_pools:
+            pools_label = " & ".join(missing_pools)
+            sections.append(
+                f"You still need to Confirm or Finalize your Week {current_week} pick(s) for the {pools_label} Pool.\n"
+                f"Submit before Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) "
+                f"or the highest favored/ranked team that still has yet to play this week{default_note}."
+            )
+            push_parts.append(
+                f"Missing Week {current_week} pick for {pools_label} Pool — Confirm or Finalize before Sunday NOON ET / game kickoff."
+            )
+
+        if not sections:
+            continue
+
+        subj = f"NFL Loser Pool Reminder: Week {current_week} Action Needed"
+        body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your picks now:\n\n{app_url}\n"
+        push_msg = f"Hey {uname}, " + " ".join(push_parts)
 
         if u.get("alert_email") and u.get("email"):
-            subj = f"NFL Loser Pool Reminder: Week {current_week} Pick Needed ({pools_label})"
-            body = (
-                f"Hey {uname},\n\n"
-                f"You still need to submit your Week {current_week} pick(s) for the {pools_label} Pool.\n\n"
-                f"You have until Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) or the highest favored/ranked team that still has yet to play this week.\n\n"
-                f"Submit your pick now: \n\n{app_url}\n"
-            )
             try:
                 send_smtp_email(smtp_user, smtp_pass, u["email"], subj, body)
                 sent_emails += 1
@@ -180,12 +214,7 @@ def main():
         if u.get("alert_sms"):
             personal_topic = (u.get("alert_personal_topic") or "").strip() or f"nflloserpool-{uid[:8]}"
             try:
-                send_ntfy_push(
-                    personal_topic,
-                    f"NFL Loser Pool: Week {current_week} Pick Needed",
-                    f"Hey {uname}, submit your {pools_label} Pool pick before Sunday at NOON ET to avoid being given your BYE (if available) or the highest favored/ranked team that still has yet to play this week.",
-                    app_url,
-                )
+                send_ntfy_push(personal_topic, subj, push_msg, app_url)
                 sent_pushes += 1
             except Exception as e:
                 print(f"Push failed for {uname}: {e}")
