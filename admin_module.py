@@ -115,7 +115,10 @@ def sync_week_schedule_from_espn(supabase, target_week: int) -> str:
 
     return f"ESPN Sync ({get_week_label(target_week)}): {updated_cnt} game(s) updated, {inserted_cnt} new game(s) added."
 
-def execute_manual_deadline_lock(supabase, target_week: int) -> str:
+def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "Admin") -> str:
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    dl_actor = f"{admin_name} (Deadline Process)"
+
     confirmed_picks = (
         supabase.table("user_picks")
         .select("id")
@@ -125,7 +128,11 @@ def execute_manual_deadline_lock(supabase, target_week: int) -> str:
         .data or []
     )
     for p in confirmed_picks:
-        supabase.table("user_picks").update({"pick_state": "Finalized"}).eq("id", p["id"]).execute()
+        supabase.table("user_picks").update({
+            "pick_state": "Finalized",
+            "updated_by": dl_actor,
+            "updated_at": now_iso,
+        }).eq("id", p["id"]).execute()
 
     regs = (
         supabase.table("tournament_registrations")
@@ -166,20 +173,35 @@ def execute_manual_deadline_lock(supabase, target_week: int) -> str:
         bye_used = any((p.get("team_picked") or "").upper().strip() == "BYE" for p in user_pool_picks)
         for _ in range(missing_slots):
             if not bye_used:
-                new_row = {"user_id": uid, "game_type": gtype, "week": target_week, "team_picked": "BYE", "pick_state": "Finalized"}
+                new_row = {
+                    "user_id": uid, "game_type": gtype, "week": target_week,
+                    "team_picked": "BYE", "pick_state": "Finalized",
+                    "submitted_by": dl_actor, "submitted_at": now_iso,
+                    "updated_by": dl_actor, "updated_at": now_iso,
+                }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
                 bye_used = True
                 auto_byes += 1
             elif default_team:
-                new_row = {"user_id": uid, "game_type": gtype, "week": target_week, "team_picked": default_team, "pick_state": "Finalized"}
+                new_row = {
+                    "user_id": uid, "game_type": gtype, "week": target_week,
+                    "team_picked": default_team, "pick_state": "Finalized",
+                    "submitted_by": dl_actor, "submitted_at": now_iso,
+                    "updated_by": dl_actor, "updated_at": now_iso,
+                }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
                 auto_defaults += 1
             else:
-                new_row = {"user_id": uid, "game_type": gtype, "week": target_week, "team_picked": "NO_PICK", "pick_state": "Incorrect"}
+                new_row = {
+                    "user_id": uid, "game_type": gtype, "week": target_week,
+                    "team_picked": "NO_PICK", "pick_state": "Incorrect",
+                    "submitted_by": dl_actor, "submitted_at": now_iso,
+                    "updated_by": dl_actor, "updated_at": now_iso,
+                }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
@@ -450,7 +472,9 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                             chk = ui.checkbox("🎯 SO", value=db_so).props("dense").classes("text-xs font-bold shrink-0")
                             controls[mid] = {"away": away, "home": home, "state": state_holder, "chk": chk}
 
-                def run_db_scoring_batch(week_num, snapshot):
+                def run_db_scoring_batch(week_num, snapshot, admin_name="Admin"):
+                    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                    res_actor = f"{admin_name} (Result Process)"
                     losers_set, winners_set, shutouts_set, ties_set, pending_teams = set(), set(), set(), set(), set()
 
                     for mid, item in snapshot.items():
@@ -483,24 +507,33 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
                         if base_t == "BYE":
                             if cur_state in ["Finalized", "Correct", "Incorrect"]:
-                                supabase.table("user_picks").update({"pick_state": "Correct"}).eq("id", p["id"]).execute()
+                                supabase.table("user_picks").update({
+                                    "pick_state": "Correct",
+                                    "updated_by": res_actor,
+                                    "updated_at": now_iso,
+                                }).eq("id", p["id"]).execute()
                         elif base_t in pending_teams:
-                            # Only revert previously scored picks back to Finalized; never touch Confirmed picks
                             if cur_state in ["Correct", "Incorrect"] or raw_t.endswith("_SO"):
                                 supabase.table("user_picks").update({
                                     "pick_state": "Finalized",
                                     "team_picked": base_t,
+                                    "updated_by": res_actor,
+                                    "updated_at": now_iso,
                                 }).eq("id", p["id"]).execute()
                         elif base_t in losers_set:
                             final_t = f"{base_t}_SO" if base_t in shutouts_set else base_t
                             supabase.table("user_picks").update({
                                 "pick_state": "Correct",
                                 "team_picked": final_t,
+                                "updated_by": res_actor,
+                                "updated_at": now_iso,
                             }).eq("id", p["id"]).execute()
                         elif base_t in winners_set or base_t in ties_set:
                             supabase.table("user_picks").update({
                                 "pick_state": "Incorrect",
                                 "team_picked": base_t,
+                                "updated_by": res_actor,
+                                "updated_at": now_iso,
                             }).eq("id", p["id"]).execute()
 
                     all_regs = supabase.table("tournament_registrations").select("*").eq("is_enrolled", True).execute().data or []
@@ -523,8 +556,10 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     save_btn.props("loading")
                     notif = ui.notification(f"Saving Week {w_num} results & recalculating brackets...", spinner=True, timeout=None, type="info")
                     try:
+                        admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
+                        adm_nm = (admin_row.get("username") or "Admin").strip()
                         snapshot = {mid: {"away": it["away"], "home": it["home"], "res_val": it["state"]["value"], "so_val": it["chk"].value} for mid, it in controls.items()}
-                        await run.io_bound(run_db_scoring_batch, w_num, snapshot)
+                        await run.io_bound(run_db_scoring_batch, w_num, snapshot, adm_nm)
                         notif.message, notif.spinner, notif.type, notif.timeout = f"Week {w_num} scored & brackets updated!", False, "positive", 4.0
                         results_panel.refresh()
                     except Exception as err:
@@ -597,7 +632,9 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 lock_btn.props("loading")
                                 notif = ui.notification(f"Running lock for {get_week_label(w_target)}...", spinner=True, timeout=None, type="info")
                                 try:
-                                    msg = await run.io_bound(execute_manual_deadline_lock, supabase, w_target)
+                                    admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
+                                    adm_nm = (admin_row.get("username") or "Admin").strip()
+                                    msg = await run.io_bound(execute_manual_deadline_lock, supabase, w_target, adm_nm)
                                     cache["picks"] = await run.io_bound(lambda: supabase.table("user_picks").select("*").execute().data or [])
                                     cache["regs"] = await run.io_bound(lambda: supabase.table("tournament_registrations").select("*").execute().data or [])
                                     notif.message, notif.spinner, notif.type, notif.timeout = msg, False, "positive", 6.0
@@ -766,8 +803,10 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                         "week": wk,
                                         "team_picked": tm,
                                         "pick_state": st,
-                                        "updated_at": now_iso,
+                                        "submitted_by": csv_actor,
+                                        "submitted_at": now_iso,
                                         "updated_by": csv_actor,
+                                        "updated_at": now_iso,
                                     })
                                 if ins:
                                     supabase.table("user_picks").insert(ins).execute()
