@@ -95,18 +95,16 @@ async def render_picks_view(supabase, user, pool_slug: str):
 
     user_row = next(iter(u_res), {})
     current_user_name = (user_row.get("username") or "Player").strip()
+    current_user_email = (user_row.get("email") or getattr(user, "email", "") or "unknown@user").strip().lower()
 
     masq_uid = app.storage.user.get("masquerade_uid")
     if masq_uid:
-        real_admin_name = app.storage.user.get("real_admin_username")
-        if not real_admin_name:
-            real_email = (app.storage.user.get("user_email") or "").strip().lower()
-            adm_rows = supabase.table("users").select("username").eq("email", real_email).execute().data or []
-            real_admin_name = (next(iter(adm_rows), {}).get("username") or next(iter(real_email.split("@")), "Admin")).strip()
-            app.storage.user["real_admin_username"] = real_admin_name
-        actor_label = f"{real_admin_name} (Masquerade)"
+        real_admin_email = (app.storage.user.get("user_email") or "").strip().lower()
+        if not real_admin_email:
+            real_admin_email = "admin@user"
+        actor_label = f"{real_admin_email} (Masquerade)"
     else:
-        actor_label = current_user_name
+        actor_label = current_user_email
 
     active_reg = next((r for r in pool_regs if str(r["user_id"]) == user_id), None)
     current_status = active_reg.get("bracket_status", "Not Enrolled") if active_reg else "Not Enrolled"
