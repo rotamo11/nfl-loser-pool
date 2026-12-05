@@ -283,7 +283,8 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 else:
                     week_col_widths[w] = "w-16 shrink-0"
 
-            with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4") as scroll_container:
+            scroll_marker = "active-bracket-scroll" if section_title.startswith(("Loser Bracket", "Winner Bracket")) else ""
+            with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4 {scroll_marker}"):
                 with ui.column().classes("min-w-max gap-0"):
                     with ui.row().classes(f"items-center py-2 px-2 {header_bg} border-b {border_cls} text-xs font-extrabold no-wrap gap-1"):
                         ui.label("Player").classes(f"w-36 md:w-44 shrink-0 sticky left-0 z-10 {header_bg} px-2 py-0.5")
@@ -348,16 +349,6 @@ async def render_overview_view(supabase, user, pool_slug: str):
                                                     ui.html(f'<img src="{url}" class="w-4 h-3 object-contain p-0.5 shrink-0" />')
                                                 ui.label(display_txt).classes("leading-none")
 
-            if section_title.startswith(("Loser Bracket", "Winner Bracket")):
-                cid = scroll_container.id
-                ui.timer(
-                    0.15,
-                    lambda c_id=cid: ui.run_javascript(
-                        f"const el = document.getElementById('c{c_id}'); if (el) el.scrollLeft = el.scrollWidth;"
-                    ),
-                    once=True,
-                )
-
         loser_bracket, winner_bracket, eliminated = [], [], []
         for r in regs:
             uid = str(r["user_id"])
@@ -381,5 +372,18 @@ async def render_overview_view(supabase, user, pool_slug: str):
             eliminated
         )
 
-    dist_week_select.on_value_change(lambda: overview_body.refresh())
+    def scroll_active_brackets_right():
+        ui.run_javascript("""
+            const scrollRight = () => {
+                document.querySelectorAll('.active-bracket-scroll').forEach(el => {
+                    el.scrollLeft = el.scrollWidth;
+                });
+            };
+            requestAnimationFrame(scrollRight);
+            setTimeout(scrollRight, 150);
+            setTimeout(scrollRight, 400);
+        """)
+
+    dist_week_select.on_value_change(lambda: (overview_body.refresh(), scroll_active_brackets_right()))
     overview_body()
+    scroll_active_brackets_right()
