@@ -51,31 +51,20 @@ def apply_espn_events_to_db(supabase, target_week: int, events: list) -> str:
 
     updated_cnt, inserted_cnt = 0, 0
     for ev in events:
-        comps = ev.get("competitions") or []
-        comp = next(iter(comps), None)
-        if not comp:
-            continue
-
-        competitors = comp.get("competitors") or []
-        away_abbr, home_abbr = "", ""
-        for c in competitors:
-            raw_abbr = (c.get("team", {}).get("abbreviation") or "").upper().strip()
-            norm_abbr = ESPN_TEAM_MAP.get(raw_abbr, raw_abbr)
-            if c.get("homeAway") == "away":
-                away_abbr = norm_abbr
-            elif c.get("homeAway") == "home":
-                home_abbr = norm_abbr
+        raw_away = (ev.get("away") or "").upper().strip()
+        raw_home = (ev.get("home") or "").upper().strip()
+        away_abbr = ESPN_TEAM_MAP.get(raw_away, raw_away)
+        home_abbr = ESPN_TEAM_MAP.get(raw_home, raw_home)
 
         if not away_abbr or not home_abbr or (away_abbr.startswith("TBD") and home_abbr.startswith("TBD")):
             continue
 
-        raw_date = ev.get("date") or comp.get("date") or ""
+        raw_date = ev.get("date") or ""
         new_ko_et = None
-        if raw_date:
+        if raw_date and not ev.get("timeTBD", False):
             dt_utc = datetime.datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
             dt_et = dt_utc.astimezone(ET_ZONE)
-            if not comp.get("timeTBD", False):
-                new_ko_et = dt_et.strftime("%Y-%m-%d %H:%M:%S")
+            new_ko_et = dt_et.strftime("%Y-%m-%d %H:%M:%S")
 
         match_row = existing_by_pair.get((away_abbr, home_abbr))
         if match_row:
@@ -324,10 +313,23 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                         api_url = f"https://{espn_host}/apis/site/v2/sports/football/nfl/scoreboard?seasontype={seasontype}&week={espn_week}"
 
                         js_code = f"""
+                        (async () => {{
                             const resp = await fetch({json.dumps(api_url)});
                             if (!resp.ok) throw new Error('HTTP ' + resp.status);
                             const data = await resp.json();
-                            return data.events || [];
+                            return (data.events || []).map(ev => {{
+                                const comp = (ev.competitions || [])[0] || {{}};
+                                const comps = comp.competitors || [];
+                                const awayObj = comps.find(c => c.homeAway === 'away') || {{}};
+                                const homeObj = comps.find(c => c.homeAway === 'home') || {{}};
+                                return {{
+                                    away: (awayObj.team || {{}}).abbreviation || '',
+                                    home: (homeObj.team || {{}}).abbreviation || '',
+                                    date: ev.date || comp.date || '',
+                                    timeTBD: Boolean(comp.timeTBD)
+                                }};
+                            }});
+                        }})()
                         """
                         events = await ui.run_javascript(js_code, timeout=15.0)
                         summary_msg = await run.io_bound(apply_espn_events_to_db, supabase, w_target, events)
