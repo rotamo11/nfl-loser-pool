@@ -313,25 +313,35 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                         api_url = f"https://{espn_host}/apis/site/v2/sports/football/nfl/scoreboard?seasontype={seasontype}&week={espn_week}"
 
                         js_code = f"""
-                        (async () => {{
-                            const resp = await fetch({json.dumps(api_url)});
-                            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                            const data = await resp.json();
-                            return (data.events || []).map(ev => {{
-                                const comp = (ev.competitions || [])[0] || {{}};
-                                const comps = comp.competitors || [];
-                                const awayObj = comps.find(c => c.homeAway === 'away') || {{}};
-                                const homeObj = comps.find(c => c.homeAway === 'home') || {{}};
-                                return {{
-                                    away: (awayObj.team || {{}}).abbreviation || '',
-                                    home: (homeObj.team || {{}}).abbreviation || '',
-                                    date: ev.date || comp.date || '',
-                                    timeTBD: Boolean(comp.timeTBD)
-                                }};
-                            }});
-                        }})()
+                        return (async () => {{
+                            try {{
+                                const resp = await fetch({json.dumps(api_url)});
+                                if (!resp.ok) return {{ error: 'HTTP ' + resp.status }};
+                                const data = await resp.json();
+                                const items = (data.events || []).map(ev => {{
+                                    const comp = (ev.competitions || [])[0] || {{}};
+                                    const comps = comp.competitors || [];
+                                    const awayObj = comps.find(c => c.homeAway === 'away') || {{}};
+                                    const homeObj = comps.find(c => c.homeAway === 'home') || {{}};
+                                    return {{
+                                        away: (awayObj.team || {{}}).abbreviation || '',
+                                        home: (homeObj.team || {{}}).abbreviation || '',
+                                        date: ev.date || comp.date || '',
+                                        timeTBD: Boolean(comp.timeTBD)
+                                    }};
+                                }});
+                                return {{ events: items }};
+                            }} catch (e) {{
+                                return {{ error: String(e) }};
+                            }}
+                        }})();
                         """
-                        events = await ui.run_javascript(js_code, timeout=15.0)
+                        res_obj = await ui.run_javascript(js_code, timeout=15.0)
+                        if not isinstance(res_obj, dict):
+                            raise RuntimeError(f"Unexpected browser response: {res_obj}")
+                        if res_obj.get("error"):
+                            raise RuntimeError(res_obj["error"])
+                        events = res_obj.get("events") or []
                         summary_msg = await run.io_bound(apply_espn_events_to_db, supabase, w_target, events)
                         cache["sched"] = await run.io_bound(lambda: supabase.table("nfl_schedule").select("*").execute().data or [])
                         notif.message, notif.spinner, notif.type, notif.timeout = summary_msg, False, "positive", 5.0
