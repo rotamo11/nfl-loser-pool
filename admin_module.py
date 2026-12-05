@@ -870,13 +870,6 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     if not em:
                                         continue
                                     uid = existing_by_email.get(em)
-                                    if not uid:
-                                        pwd = (row.get("temporary_password") or "").strip() or f"Loser{datetime.datetime.now().year}!"
-                                        auth_res = supabase.auth.admin.create_user({"email": em, "password": pwd, "email_confirm": True})
-                                        uid = str(auth_res.user.id)
-                                        created += 1
-                                    else:
-                                        updated += 1
 
                                     is_brand_new = not bool(uid)
                                     if is_brand_new:
