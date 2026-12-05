@@ -183,7 +183,7 @@ def main():
             )
             push_parts.append(
                 f"Confirmed Week {current_week} pick ({conf_summary}): Finalize now to lock in & reveal league picks, "
-                f"or leave Confirmed to edit until Sunday NOON ET / game kickoff."
+                f"or leave Confirmed to edit until Sunday NOON ET / earlier game kickoff."
             )
 
         if missing_pools:
@@ -194,7 +194,7 @@ def main():
                 f"or the highest favored/ranked team that still has yet to play this week{default_note}."
             )
             push_parts.append(
-                f"Missing Week {current_week} pick for {pools_label} Pool — Confirm or Finalize before Sunday NOON ET / game kickoff."
+                f"Missing Week {current_week} pick for {pools_label} Pool — Confirm or Finalize before Sunday NOON ET / earlier game kickoff."
             )
 
         if not sections:
