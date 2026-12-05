@@ -36,33 +36,8 @@ ESPN_TEAM_MAP = {
     "JAC": "JAX",
 }
 
-def sync_week_schedule_from_espn(supabase, target_week: int) -> str:
-    """Fetches official NFL kickoff times for target_week (1-18 Reg, 19-22 Post) from ESPN's public API."""
-    if target_week <= 18:
-        seasontype = 2
-        espn_week = target_week
-    else:
-        seasontype = 3
-        espn_week = {19: 1, 20: 2, 21: 3, 22: 5}.get(target_week, target_week - 18)
-
-    espn_host = ".".join(["site", "api", "espn", "com"])
-    url = f"https://{espn_host}/apis/site/v2/sports/football/nfl/scoreboard?seasontype={seasontype}&week={espn_week}"
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/131.0.0.0 Safari/537.36"
-        ),
-        "Accept": "application/json, text/plain, */*",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Referer": "https://espn.com",
-        "Origin": "https://espn.com",
-    }
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
+def apply_espn_events_to_db(supabase, target_week: int, events: list) -> str:
+    """Applies pre-fetched ESPN scoreboard events for target_week (1-18 Reg, 19-22 Post) to nfl_schedule."""
     existing_rows = supabase.table("nfl_schedule").select("*").eq("week", target_week).execute().data or []
     existing_by_pair = {}
     tbd_placeholders = []
@@ -75,7 +50,7 @@ def sync_week_schedule_from_espn(supabase, target_week: int) -> str:
             existing_by_pair[(aw, hm)] = r
 
     updated_cnt, inserted_cnt = 0, 0
-    for ev in data.get("events", []):
+    for ev in events:
         comps = ev.get("competitions") or []
         comp = next(iter(comps), None)
         if not comp:
@@ -91,7 +66,7 @@ def sync_week_schedule_from_espn(supabase, target_week: int) -> str:
             elif c.get("homeAway") == "home":
                 home_abbr = norm_abbr
 
-        if not away_abbr or not home_abbr or (away_abbr == "TBD" and home_abbr == "TBD"):
+        if not away_abbr or not home_abbr or (away_abbr.startswith("TBD") and home_abbr.startswith("TBD")):
             continue
 
         raw_date = ev.get("date") or comp.get("date") or ""
@@ -339,7 +314,23 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     sync_btn.props("loading")
                     notif = ui.notification(f"Syncing {get_week_label(w_target)} schedule from ESPN...", spinner=True, timeout=None, type="info")
                     try:
-                        summary_msg = await run.io_bound(sync_week_schedule_from_espn, supabase, w_target)
+                        if w_target <= 18:
+                            seasontype, espn_week = 2, w_target
+                        else:
+                            seasontype = 3
+                            espn_week = {19: 1, 20: 2, 21: 3, 22: 5}.get(w_target, w_target - 18)
+
+                        espn_host = ".".join(["site", "api", "espn", "com"])
+                        api_url = f"https://{espn_host}/apis/site/v2/sports/football/nfl/scoreboard?seasontype={seasontype}&week={espn_week}"
+
+                        js_code = f"""
+                            const resp = await fetch({json.dumps(api_url)});
+                            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                            const data = await resp.json();
+                            return data.events || [];
+                        """
+                        events = await ui.run_javascript(js_code, timeout=15.0)
+                        summary_msg = await run.io_bound(apply_espn_events_to_db, supabase, w_target, events)
                         cache["sched"] = await run.io_bound(lambda: supabase.table("nfl_schedule").select("*").execute().data or [])
                         notif.message, notif.spinner, notif.type, notif.timeout = summary_msg, False, "positive", 5.0
                         results_panel.refresh()
