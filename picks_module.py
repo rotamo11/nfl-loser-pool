@@ -340,14 +340,17 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                         draft_picks.add(t)
 
                                     state = "Finalized" if early else "Confirmed"
+                                    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                     supabase.table("user_picks").insert({
                                         "user_id": user_id,
                                         "game_type": pool_slug,
                                         "week": target_week,
                                         "team_picked": t,
                                         "pick_state": state,
-                                        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                        "submitted_by": actor_label,
+                                        "submitted_at": now_iso,
                                         "updated_by": actor_label,
+                                        "updated_at": now_iso,
                                     }).execute()
                                     ui.notify(f"Pick {state}: {t}!", type="positive")
                                     matchup_board.refresh()
@@ -379,14 +382,17 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                                     supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", t).execute()
                                                     draft_picks.add(t)
 
+                                                now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                                 supabase.table("user_picks").insert({
                                                     "user_id": user_id,
                                                     "game_type": pool_slug,
                                                     "week": target_week,
                                                     "team_picked": t,
-                                                    "pick_state": "Finalized",
-                                                    "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                                    "pick_state": state,
+                                                    "submitted_by": actor_label,
+                                                    "submitted_at": now_iso,
                                                     "updated_by": actor_label,
+                                                    "updated_at": now_iso,
                                                 }).execute()
                                                 dialog.close()
                                                 ui.notify(f"{t} Finalized!", type="positive")
@@ -447,14 +453,17 @@ async def render_picks_view(supabase, user, pool_slug: str):
                     else:
                         supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", "BYE").execute()
                     draft_picks.add("BYE")
+                    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                     supabase.table("user_picks").insert({
                         "user_id": user_id,
                         "game_type": pool_slug,
                         "week": target_week,
-                        "team_picked": "BYE",
-                        "pick_state": "Confirmed",
-                        "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        "team_picked": t,
+                        "pick_state": state,
+                        "submitted_by": actor_label,
+                        "submitted_at": now_iso,
                         "updated_by": actor_label,
+                        "updated_at": now_iso,
                     }).execute()
                     ui.notify("BYE Confirmed (Editable).", type="positive")
                     matchup_board.refresh()
@@ -479,14 +488,17 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                 else:
                                     supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", "BYE").execute()
                                 draft_picks.add("BYE")
+                                now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                 supabase.table("user_picks").insert({
                                     "user_id": user_id,
                                     "game_type": pool_slug,
                                     "week": target_week,
-                                    "team_picked": "BYE",
-                                    "pick_state": "Finalized",
-                                    "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                    "team_picked": t,
+                                    "pick_state": state,
+                                    "submitted_by": actor_label,
+                                    "submitted_at": now_iso,
                                     "updated_by": actor_label,
+                                    "updated_at": now_iso,
                                 }).execute()
                                 dlg.close()
                                 ui.notify("BYE Finalized!", type="positive")
