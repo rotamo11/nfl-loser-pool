@@ -118,7 +118,7 @@ def sync_week_schedule_from_nflverse(supabase, target_week: int) -> str:
 
 def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "Admin") -> str:
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    dl_actor = f"{admin_name} (Deadline Process)"
+    dl_actor = f"{admin_name}_dead"
 
     confirmed_picks = (
         supabase.table("user_picks")
@@ -475,7 +475,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
                 def run_db_scoring_batch(week_num, snapshot, admin_name="Admin"):
                     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-                    res_actor = f"{admin_name} (Result Process)"
+                    res_actor = f"{admin_name}_res"
                     losers_set, winners_set, shutouts_set, ties_set, pending_teams = set(), set(), set(), set(), set()
 
                     for mid, item in snapshot.items():
@@ -771,7 +771,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                             text = await read_csv_upload(e)
                             admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
                             adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
-                            csv_actor = f"{adm_email} (CSV Upload)"
+                            csv_actor = f"{adm_email}_csv"
 
                             def run_imp():
                                 reader = csv.DictReader(io.StringIO(text))
