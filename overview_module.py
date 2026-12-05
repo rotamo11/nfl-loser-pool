@@ -283,7 +283,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 else:
                     week_col_widths[w] = "w-16 shrink-0"
 
-            with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4"):
+            with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4") as scroll_container:
                 with ui.column().classes("min-w-max gap-0"):
                     with ui.row().classes(f"items-center py-2 px-2 {header_bg} border-b {border_cls} text-xs font-extrabold no-wrap gap-1"):
                         ui.label("Player").classes(f"w-36 md:w-44 shrink-0 sticky left-0 z-10 {header_bg} px-2 py-0.5")
@@ -347,6 +347,16 @@ async def render_overview_view(supabase, user, pool_slug: str):
                                                 if url := get_logo_url(clean_code):
                                                     ui.html(f'<img src="{url}" class="w-4 h-3 object-contain p-0.5 shrink-0" />')
                                                 ui.label(display_txt).classes("leading-none")
+
+            if section_title.startswith(("Loser Bracket", "Winner Bracket")):
+                cid = scroll_container.id
+                ui.timer(
+                    0.15,
+                    lambda c_id=cid: ui.run_javascript(
+                        f"const el = document.getElementById('c{c_id}'); if (el) el.scrollLeft = el.scrollWidth;"
+                    ),
+                    once=True,
+                )
 
         loser_bracket, winner_bracket, eliminated = [], [], []
         for r in regs:
