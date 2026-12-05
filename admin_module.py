@@ -557,9 +557,9 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     notif = ui.notification(f"Saving Week {w_num} results & recalculating brackets...", spinner=True, timeout=None, type="info")
                     try:
                         admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
-                        adm_nm = (admin_row.get("username") or "Admin").strip()
+                        adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
                         snapshot = {mid: {"away": it["away"], "home": it["home"], "res_val": it["state"]["value"], "so_val": it["chk"].value} for mid, it in controls.items()}
-                        await run.io_bound(run_db_scoring_batch, w_num, snapshot, adm_nm)
+                        await run.io_bound(run_db_scoring_batch, w_num, snapshot, adm_email)
                         notif.message, notif.spinner, notif.type, notif.timeout = f"Week {w_num} scored & brackets updated!", False, "positive", 4.0
                         results_panel.refresh()
                     except Exception as err:
@@ -633,8 +633,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 notif = ui.notification(f"Running lock for {get_week_label(w_target)}...", spinner=True, timeout=None, type="info")
                                 try:
                                     admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
-                                    adm_nm = (admin_row.get("username") or "Admin").strip()
-                                    msg = await run.io_bound(execute_manual_deadline_lock, supabase, w_target, adm_nm)
+                                    adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
+                                    msg = await run.io_bound(execute_manual_deadline_lock, supabase, w_target, adm_email)
                                     cache["picks"] = await run.io_bound(lambda: supabase.table("user_picks").select("*").execute().data or [])
                                     cache["regs"] = await run.io_bound(lambda: supabase.table("tournament_registrations").select("*").execute().data or [])
                                     notif.message, notif.spinner, notif.type, notif.timeout = msg, False, "positive", 6.0
@@ -769,8 +769,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                         try:
                             text = await read_csv_upload(e)
                             admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
-                            admin_name = (admin_row.get("username") or "Admin").strip()
-                            csv_actor = f"{admin_name} (CSV Upload)"
+                            adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
+                            csv_actor = f"{adm_email} (CSV Upload)"
 
                             def run_imp():
                                 reader = csv.DictReader(io.StringIO(text))
