@@ -36,8 +36,48 @@ ESPN_TEAM_MAP = {
     "JAC": "JAX",
 }
 
-def apply_espn_events_to_db(supabase, target_week: int, events: list) -> str:
-    """Applies pre-fetched ESPN scoreboard events for target_week (1-18 Reg, 19-22 Post) to nfl_schedule."""
+NFLVERSE_TEAM_MAP = {
+    "LA": "LAR",
+    "WSH": "WAS",
+    "JAC": "JAX",
+}
+
+def sync_week_schedule_from_nflverse(supabase, target_week: int) -> str:
+    """Fetches official 2026 NFL schedule & flex times for target_week from nflverse public data."""
+    gh_host = ".".join(["raw", "githubusercontent", "com"])
+    url = f"https://{gh_host}/nflverse/nfldata/master/data/games.csv"
+
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        csv_text = resp.read().decode("utf-8-sig")
+
+    reader = csv.DictReader(io.StringIO(csv_text))
+    week_games = []
+    for row in reader:
+        if str(row.get("season") or "").strip() != "2026":
+            continue
+        if str(row.get("week") or "").strip() != str(target_week):
+            continue
+        raw_away = (row.get("away_team") or "").upper().strip()
+        raw_home = (row.get("home_team") or "").upper().strip()
+        away_abbr = NFLVERSE_TEAM_MAP.get(raw_away, raw_away)
+        home_abbr = NFLVERSE_TEAM_MAP.get(raw_home, raw_home)
+        if not away_abbr or not home_abbr:
+            continue
+
+        gday = (row.get("gameday") or "").strip()
+        gtime = (row.get("gametime") or "").strip()
+        new_ko_et = None
+        if gday and gtime:
+            # nflverse gametime is already in US/Eastern (HH:MM)
+            hh_mm = gtime[:5]
+            new_ko_et = f"{gday} {hh_mm}:00"
+
+        week_games.append({"away": away_abbr, "home": home_abbr, "kickoff_time": new_ko_et})
+
+    if not week_games:
+        return f"Schedule Sync ({get_week_label(target_week)}): No 2026 games published yet for this week."
+
     existing_rows = supabase.table("nfl_schedule").select("*").eq("week", target_week).execute().data or []
     existing_by_pair = {}
     tbd_placeholders = []
@@ -50,45 +90,31 @@ def apply_espn_events_to_db(supabase, target_week: int, events: list) -> str:
             existing_by_pair[(aw, hm)] = r
 
     updated_cnt, inserted_cnt = 0, 0
-    for ev in events:
-        raw_away = (ev.get("away") or "").upper().strip()
-        raw_home = (ev.get("home") or "").upper().strip()
-        away_abbr = ESPN_TEAM_MAP.get(raw_away, raw_away)
-        home_abbr = ESPN_TEAM_MAP.get(raw_home, raw_home)
-
-        if not away_abbr or not home_abbr or (away_abbr.startswith("TBD") and home_abbr.startswith("TBD")):
-            continue
-
-        raw_date = ev.get("date") or ""
-        new_ko_et = None
-        if raw_date and not ev.get("timeTBD", False):
-            dt_utc = datetime.datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
-            dt_et = dt_utc.astimezone(ET_ZONE)
-            new_ko_et = dt_et.strftime("%Y-%m-%d %H:%M:%S")
-
-        match_row = existing_by_pair.get((away_abbr, home_abbr))
+    for g in week_games:
+        pair = (g["away"], g["home"])
+        match_row = existing_by_pair.get(pair)
         if match_row:
-            if str(match_row.get("kickoff_time") or "") != str(new_ko_et or ""):
-                supabase.table("nfl_schedule").update({"kickoff_time": new_ko_et}).eq("id", match_row["id"]).execute()
+            if str(match_row.get("kickoff_time") or "") != str(g["kickoff_time"] or ""):
+                supabase.table("nfl_schedule").update({"kickoff_time": g["kickoff_time"]}).eq("id", match_row["id"]).execute()
                 updated_cnt += 1
         elif tbd_placeholders:
             placeholder_row = tbd_placeholders.pop(0)
             supabase.table("nfl_schedule").update({
-                "away_team": away_abbr,
-                "home_team": home_abbr,
-                "kickoff_time": new_ko_et,
+                "away_team": g["away"],
+                "home_team": g["home"],
+                "kickoff_time": g["kickoff_time"],
             }).eq("id", placeholder_row["id"]).execute()
             updated_cnt += 1
         else:
             supabase.table("nfl_schedule").insert({
                 "week": target_week,
-                "away_team": away_abbr,
-                "home_team": home_abbr,
-                "kickoff_time": new_ko_et,
+                "away_team": g["away"],
+                "home_team": g["home"],
+                "kickoff_time": g["kickoff_time"],
             }).execute()
             inserted_cnt += 1
 
-    return f"ESPN Sync ({get_week_label(target_week)}): {updated_cnt} game(s) updated, {inserted_cnt} new game(s) added."
+    return f"Schedule Sync ({get_week_label(target_week)}): {updated_cnt} game(s) updated, {inserted_cnt} new game(s) added."
 
 def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "Admin") -> str:
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -301,57 +327,18 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 async def run_espn_sync():
                     w_target = sel_week.value
                     sync_btn.props("loading")
-                    notif = ui.notification(f"Syncing {get_week_label(w_target)} schedule from ESPN...", spinner=True, timeout=None, type="info")
+                    notif = ui.notification(f"Syncing {get_week_label(w_target)} schedule...", spinner=True, timeout=None, type="info")
                     try:
-                        if w_target <= 18:
-                            seasontype, espn_week = 2, w_target
-                        else:
-                            seasontype = 3
-                            espn_week = {19: 1, 20: 2, 21: 3, 22: 5}.get(w_target, w_target - 18)
-
-                        espn_host = ".".join(["site", "api", "espn", "com"])
-                        api_url = f"https://{espn_host}/apis/site/v2/sports/football/nfl/scoreboard?seasontype={seasontype}&week={espn_week}"
-
-                        js_code = f"""
-                        return (async () => {{
-                            try {{
-                                const resp = await fetch({json.dumps(api_url)});
-                                if (!resp.ok) return {{ error: 'HTTP ' + resp.status }};
-                                const data = await resp.json();
-                                const items = (data.events || []).map(ev => {{
-                                    const comp = (ev.competitions || [])[0] || {{}};
-                                    const comps = comp.competitors || [];
-                                    const awayObj = comps.find(c => c.homeAway === 'away') || {{}};
-                                    const homeObj = comps.find(c => c.homeAway === 'home') || {{}};
-                                    return {{
-                                        away: (awayObj.team || {{}}).abbreviation || '',
-                                        home: (homeObj.team || {{}}).abbreviation || '',
-                                        date: ev.date || comp.date || '',
-                                        timeTBD: Boolean(comp.timeTBD)
-                                    }};
-                                }});
-                                return {{ events: items }};
-                            }} catch (e) {{
-                                return {{ error: String(e) }};
-                            }}
-                        }})();
-                        """
-                        res_obj = await ui.run_javascript(js_code, timeout=15.0)
-                        if not isinstance(res_obj, dict):
-                            raise RuntimeError(f"Unexpected browser response: {res_obj}")
-                        if res_obj.get("error"):
-                            raise RuntimeError(res_obj["error"])
-                        events = res_obj.get("events") or []
-                        summary_msg = await run.io_bound(apply_espn_events_to_db, supabase, w_target, events)
+                        summary_msg = await run.io_bound(sync_week_schedule_from_nflverse, supabase, w_target)
                         cache["sched"] = await run.io_bound(lambda: supabase.table("nfl_schedule").select("*").execute().data or [])
                         notif.message, notif.spinner, notif.type, notif.timeout = summary_msg, False, "positive", 5.0
                         results_panel.refresh()
                     except Exception as err:
-                        notif.message, notif.spinner, notif.type, notif.timeout = f"ESPN sync failed: {err}", False, "negative", 8.0
+                        notif.message, notif.spinner, notif.type, notif.timeout = f"Schedule sync failed: {err}", False, "negative", 8.0
                     finally:
                         sync_btn.props(remove="loading")
 
-                sync_btn = ui.button("Sync Schedule from ESPN", icon="sync", on_click=run_espn_sync, color="secondary").props("outline").classes("font-bold")
+                sync_btn = ui.button("Sync Schedule", icon="sync", on_click=run_espn_sync, color="secondary").props("outline").classes("font-bold")
 
             @ui.refreshable
             def results_panel():
