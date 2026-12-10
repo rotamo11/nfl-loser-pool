@@ -188,7 +188,7 @@ def render_login_box():
                         )
                     )
                     fp_dlg.close()
-                    ui.notify("If an account exists for that email, a reset link has been sent!", type="positive", timeout=6000)
+                    ui.notify("If an account exists for that email, a reset link from Supabase Auth has been sent!", type="positive", timeout=6000)
                 except Exception as err:
                     ui.notify(f"Reset request error: {err}", type="negative", timeout=8000)
                 finally:
