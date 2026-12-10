@@ -108,7 +108,7 @@ def main():
 
     for adm in admin_users:
         adm_name = adm.get("username") or "Admin"
-        if adm.get("alert_email") and adm.get("email"):
+        if smtp_user and smtp_pass and adm.get("alert_email") and adm.get("email"):
             adm_subj = f"Admin Check: Week {current_week} Default Pick is {default_team}"
             adm_body = (
                 f"Hey {adm_name},\n\n"
@@ -204,7 +204,7 @@ def main():
         body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your picks now:\n\n{app_url}\n"
         push_msg = f"Hey {uname}, " + " ".join(push_parts)
 
-        if u.get("alert_email") and u.get("email"):
+        if smtp_user and smtp_pass and u.get("alert_email") and u.get("email"):
             try:
                 send_smtp_email(smtp_user, smtp_pass, u["email"], subj, body)
                 sent_emails += 1
