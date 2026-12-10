@@ -244,11 +244,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
         def parse_kickoff_et(raw_val) -> datetime.datetime | None:
             if not raw_val:
                 return None
-            s = str(raw_val).strip().replace(" ", "T")
-            dt = datetime.datetime.fromisoformat(s)
-            if dt.tzinfo is not None:
-                return dt.astimezone(ET_ZONE)
-            return dt.replace(tzinfo=ET_ZONE)
+            dt_naive = datetime.datetime.fromisoformat(str(raw_val).strip().replace(" ", "T")[:19])
+            return dt_naive.replace(tzinfo=ET_ZONE)
 
         parsed_kickoffs = [parse_kickoff_et(m.get("kickoff_time")) for m in matches]
         sunday_games = [dt for dt in parsed_kickoffs if dt is not None and dt.weekday() == 6]
