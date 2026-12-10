@@ -771,33 +771,51 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                             text = await read_csv_upload(e)
                             admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
                             adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
-                            csv_actor = f"{adm_email}_csv"
+                            csv_actor = f"{adm_email} (CSV Upload)"
 
                             def run_imp():
                                 reader = csv.DictReader(io.StringIO(text))
                                 reader.fieldnames = [h.strip().lower() for h in (reader.fieldnames or [])]
                                 email_map = {u["email"].strip().lower(): str(u["id"]) for u in cache["users"] if u.get("email")}
-                                existing_keys = {
-                                    (str(p["user_id"]), p["game_type"], int(p["week"]), (p["team_picked"] or "").strip().upper())
-                                    for p in cache["picks"]
-                                }
+                                games_per_wk = {}
+                                for s in cache["sched"]:
+                                    games_per_wk[int(s["week"])] = games_per_wk.get(int(s["week"]), 0) + 1
+
+                                existing_keys = set()
+                                slot_counts = {}
+                                for p in cache["picks"]:
+                                    k_uid = str(p["user_id"])
+                                    k_gt = p["game_type"]
+                                    k_wk = int(p["week"])
+                                    k_tm = (p["team_picked"] or "").strip().upper()
+                                    existing_keys.add((k_uid, k_gt, k_wk, k_tm))
+                                    slot_counts[(k_uid, k_gt, k_wk)] = slot_counts.get((k_uid, k_gt, k_wk), 0) + 1
+
                                 now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-                                ins, skip = [], 0
-                                for row in reader:
-                                    uid = email_map.get((row.get("email") or "").strip().lower())
-                                    if not uid:
-                                        skip += 1
-                                        continue
+                                ins, rejected = [], []
+                                for row_idx, row in enumerate(reader, start=2):
+                                    raw_em = (row.get("email") or "").strip().lower()
+                                    uid = email_map.get(raw_em)
                                     gtype = "2nd_Chance" if (row.get("game_type") or "").strip().lower() in ["2nd_chance", "2nd chance", "2ndchance"] else "Main"
                                     wk = int(str(row["week"]).strip())
                                     tm = str(row["team_picked"]).strip().upper()
                                     st = (row.get("pick_state") or "Finalized").strip()
 
+                                    if not uid:
+                                        rejected.append(f"Row {row_idx} ({raw_em or 'no email'} - Wk {wk} {tm}): Email not found.")
+                                        continue
                                     if (uid, gtype, wk, tm) in existing_keys:
-                                        skip += 1
+                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Duplicate pick already exists.")
+                                        continue
+
+                                    req_cnt = 1 if wk <= 14 else (2 if wk <= 18 else max(1, games_per_wk.get(wk, 1)))
+                                    cur_cnt = slot_counts.get((uid, gtype, wk), 0)
+                                    if cur_cnt >= req_cnt:
+                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Already has {cur_cnt}/{req_cnt} required pick(s).")
                                         continue
 
                                     existing_keys.add((uid, gtype, wk, tm))
+                                    slot_counts[(uid, gtype, wk)] = cur_cnt + 1
                                     ins.append({
                                         "user_id": uid,
                                         "game_type": gtype,
@@ -812,8 +830,19 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 if ins:
                                     supabase.table("user_picks").insert(ins).execute()
                                 cache["picks"] = supabase.table("user_picks").select("*").execute().data or []
-                                return f"Imported {len(ins)} picks ({skip} skipped)."
-                            picks_lbl.text = await run.io_bound(run_imp)
+                                return f"Imported {len(ins)} picks ({len(rejected)} rejected).", rejected
+
+                            summary_txt, rejected_list = await run.io_bound(run_imp)
+                            picks_lbl.text = summary_txt
+                            if rejected_list:
+                                with ui.dialog() as rej_dlg, ui.card().classes("w-full max-w-lg p-5"):
+                                    ui.label(f"CSV Upload: {len(rejected_list)} Pick(s) Rejected").classes("text-base font-black text-red-600 mb-2")
+                                    with ui.scroll_area().classes("w-full max-h-64 border border-slate-200 dark:border-slate-700 rounded p-2.5"):
+                                        for item in rejected_list:
+                                            ui.label(f"• {item}").classes("text-xs mb-1")
+                                    with ui.row().classes("w-full justify-end mt-3"):
+                                        ui.button("Close", on_click=rej_dlg.close, color="primary").props("dense")
+                                rej_dlg.open()
                         except Exception as err:
                             picks_lbl.text = f"Error: {err}"
 
