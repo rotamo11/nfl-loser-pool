@@ -106,6 +106,30 @@ def get_pending_join_count() -> int:
         return res.count or 0
     except Exception:
         return 0
+
+def get_preferred_pool_for_user(uid: str) -> str:
+    """Returns '2nd_Chance' if user is eliminated in Main and active in 2nd Chance; otherwise 'Main'."""
+    try:
+        regs = (
+            supabase.table("tournament_registrations")
+            .select("game_type, is_enrolled, bracket_status")
+            .eq("user_id", str(uid))
+            .execute()
+            .data or []
+        )
+        by_pool = {r["game_type"]: r for r in regs}
+        main_reg = by_pool.get("Main")
+        sc_reg = by_pool.get("2nd_Chance")
+
+        main_eliminated = bool(main_reg and main_reg.get("bracket_status") == "Eliminated")
+        sc_active = bool(sc_reg and sc_reg.get("is_enrolled") and sc_reg.get("bracket_status") != "Eliminated")
+
+        if main_eliminated and sc_active:
+            return "2nd_Chance"
+    except Exception:
+        pass
+    return "Main"
+
 def render_login_box():
     ui.label("Player Login").classes("text-2xl font-bold mb-2")
     email_input = ui.input("Email Address").classes("w-full")
@@ -131,6 +155,7 @@ def render_login_box():
                     app.storage.user["is_admin_cached_at"] = time.time()
                     app.storage.user["first_login_complete"] = bool(first_row.get("first_login_complete", False))
 
+                app.storage.user["pool"] = get_preferred_pool_for_user(str(res.user.id))
                 ui.notify("Logged in! Session saved for 7 days.", type="positive")
                 ui.navigate.reload()
         except Exception as e:
@@ -299,13 +324,18 @@ def spa_shell(subpath: str = ""):
     ui.dark_mode(value=is_dark)
     ui.query("body").classes("bg-slate-950" if is_dark else "bg-slate-100")
 
-    if app.storage.user.get("pool") not in ["Main", "2nd_Chance"]:
-        app.storage.user["pool"] = "Main"
-
     # Sync active_route on initial page load / refresh
     app.storage.user["active_route"] = "/" + subpath.strip("/") if subpath.strip("/") else "/"
 
     user = get_authenticated_user()
+    if user:
+        active_uid = str(user.id)
+        if app.storage.user.get("pool_initialized_for") != active_uid:
+            app.storage.user["pool"] = get_preferred_pool_for_user(active_uid)
+            app.storage.user["pool_initialized_for"] = active_uid
+    elif app.storage.user.get("pool") not in ["Main", "2nd_Chance"]:
+        app.storage.user["pool"] = "Main"
+
     logo_url = "/static/loser-logo.png" if os.path.exists("static/loser-logo.png") else ""
 
     # Masquerade Banner
@@ -317,6 +347,7 @@ def spa_shell(subpath: str = ""):
             def exit_masquerade():
                 app.storage.user.pop("masquerade_uid", None)
                 app.storage.user.pop("masquerade_name", None)
+                app.storage.user.pop("pool_initialized_for", None)
                 app.storage.user["active_route"] = "/admin"
                 ui.run_javascript("window.location.href = '/admin'")
 
