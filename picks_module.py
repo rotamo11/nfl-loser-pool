@@ -82,9 +82,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
     current_week = get_current_nfl_week()
     start_week = 6 if pool_slug == "2nd_Chance" else 1
 
-    saved_sel = app.storage.user.get("selected_week")
-    if saved_sel is None or saved_sel < start_week or saved_sel == current_week - 1:
-        app.storage.user["selected_week"] = max(start_week, current_week)
+    app.storage.user["selected_week"] = max(start_week, current_week)
 
     u_res, pool_regs, initial_picks, all_matches = await asyncio.gather(
         run.io_bound(lambda: supabase.table("users").select("username, first_name, last_name, email, cell_phone").eq("id", user_id).execute().data or []),
@@ -242,9 +240,26 @@ async def render_picks_view(supabase, user, pool_slug: str):
         matches = sorted(matches, key=lambda m: (0, str(m["kickoff_time"]), m["id"]) if m.get("kickoff_time") else (1, "", m["id"]))
 
         now_et = datetime.datetime.now(ET_ZONE)
-        week_sunday_noon = (SEASON_START_WEDNESDAY + datetime.timedelta(days=(target_week - 1) * 7 + 4)).replace(
-            hour=12, minute=0, second=0, microsecond=0
-        )
+
+        def parse_kickoff_et(raw_val) -> datetime.datetime | None:
+            if not raw_val:
+                return None
+            s = str(raw_val).strip().replace(" ", "T")
+            dt = datetime.datetime.fromisoformat(s)
+            if dt.tzinfo is not None:
+                return dt.astimezone(ET_ZONE)
+            return dt.replace(tzinfo=ET_ZONE)
+
+        parsed_kickoffs = [parse_kickoff_et(m.get("kickoff_time")) for m in matches]
+        sunday_games = [dt for dt in parsed_kickoffs if dt is not None and dt.weekday() == 6]
+        if sunday_games:
+            first_sun = min(sunday_games)
+            week_sunday_noon = first_sun.replace(hour=12, minute=0, second=0, microsecond=0)
+        else:
+            week_sunday_noon = (SEASON_START_WEDNESDAY + datetime.timedelta(days=(target_week - 1) * 7 + 4)).replace(
+                hour=12, minute=0, second=0, microsecond=0
+            )
+
         weekly_deadline_passed = (target_week < current_week) or (target_week == current_week and now_et >= week_sunday_noon)
         
         max_picks = 1 if target_week <= 14 else (2 if target_week <= 18 else max(1, len(matches)))
@@ -253,7 +268,9 @@ async def render_picks_view(supabase, user, pool_slug: str):
         is_week_finalized = (len(finalized_picks) >= max_picks)
 
         for p in finalized_picks:
-            ui.label(f"🔒 Finalized Pick: {p['team_picked']}").classes("w-full p-3 rounded bg-green-100 text-green-900 font-bold mb-2")
+            is_bye_fin = p["team_picked"].upper() == "BYE"
+            fin_cls = "bg-emerald-600 text-white" if is_bye_fin else "bg-green-100 text-green-900"
+            ui.label(f"🔒 Finalized Pick: {p['team_picked']}").classes(f"w-full p-3 rounded {fin_cls} font-bold mb-2")
         for p in confirmed_picks:
             ui.label(f"Confirmed Pick (Editable): {p['team_picked']}").classes("w-full p-3 rounded bg-blue-100 text-blue-900 font-bold mb-2")
 
@@ -267,13 +284,12 @@ async def render_picks_view(supabase, user, pool_slug: str):
             for m in matches:
                 away, home = m["away_team"].upper(), m["home_team"].upper()
                 kickoff_raw = m.get("kickoff_time")
+                dt_et = parse_kickoff_et(m.get("kickoff_time"))
                 is_locked = weekly_deadline_passed
                 is_early = False
                 time_label = "TBD (Flex Scheduling Pending)"
 
-                if kickoff_raw:
-                    dt_naive = datetime.datetime.fromisoformat(str(kickoff_raw).replace(" ", "T")[:19])
-                    dt_et = dt_naive.replace(tzinfo=ET_ZONE)
+                if dt_et:
                     if target_week == current_week and now_et >= dt_et:
                         is_locked = True
                     if target_week == current_week and dt_et < week_sunday_noon:
@@ -439,32 +455,35 @@ async def render_picks_view(supabase, user, pool_slug: str):
         bye_disabled = weekly_deadline_passed or is_week_finalized or slots_full_without_bye
 
         if bye_finalized_this_week:
-            ui.button("🔒 BYE Finalized for This Week", color="green").props("disable unelevated").classes("w-full font-bold")
+            ui.button("🔒 BYE Finalized for This Week", color="positive").props("disable unelevated").classes("w-full font-bold text-white")
         elif bye_used_prior:
             ui.button("🔒 BYE Already Used", color="grey-5").props("disable unelevated").classes("w-full font-bold")
         else:
             with ui.row().classes("w-full gap-2"):
                 def confirm_bye():
-                    if max_picks == 1:
-                        supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).execute()
-                        draft_picks.clear()
-                    else:
-                        supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", "BYE").execute()
-                    draft_picks.add("BYE")
-                    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-                    supabase.table("user_picks").insert({
-                        "user_id": user_id,
-                        "game_type": pool_slug,
-                        "week": target_week,
-                        "team_picked": t,
-                        "pick_state": state,
-                        "submitted_by": actor_label,
-                        "submitted_at": now_iso,
-                        "updated_by": actor_label,
-                        "updated_at": now_iso,
-                    }).execute()
-                    ui.notify("BYE Confirmed (Editable).", type="positive")
-                    matchup_board.refresh()
+                    try:
+                        if max_picks == 1:
+                            supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).execute()
+                            draft_picks.clear()
+                        else:
+                            supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", "BYE").execute()
+                        draft_picks.add("BYE")
+                        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                        supabase.table("user_picks").insert({
+                            "user_id": user_id,
+                            "game_type": pool_slug,
+                            "week": target_week,
+                            "team_picked": "BYE",
+                            "pick_state": "Confirmed",
+                            "submitted_by": actor_label,
+                            "submitted_at": now_iso,
+                            "updated_by": actor_label,
+                            "updated_at": now_iso,
+                        }).execute()
+                        ui.notify("BYE Confirmed (Editable).", type="positive")
+                        matchup_board.refresh()
+                    except Exception as err:
+                        ui.notify(f"Error confirming BYE: {err}", type="negative", timeout=8000)
 
                 ui.button(
                     "BYE Confirmed" if db_bye_this_week else "Confirm BYE",
@@ -480,27 +499,30 @@ async def render_picks_view(supabase, user, pool_slug: str):
                             ui.button("Cancel", on_click=dlg.close).props("flat")
 
                             def lock_bye():
-                                if max_picks == 1:
-                                    supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).execute()
-                                    draft_picks.clear()
-                                else:
-                                    supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", "BYE").execute()
-                                draft_picks.add("BYE")
-                                now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-                                supabase.table("user_picks").insert({
-                                    "user_id": user_id,
-                                    "game_type": pool_slug,
-                                    "week": target_week,
-                                    "team_picked": t,
-                                    "pick_state": "Finalized",
-                                    "submitted_by": actor_label,
-                                    "submitted_at": now_iso,
-                                    "updated_by": actor_label,
-                                    "updated_at": now_iso,
-                                }).execute()
-                                dlg.close()
-                                ui.notify("BYE Finalized!", type="positive")
-                                matchup_board.refresh()
+                                try:
+                                    if max_picks == 1:
+                                        supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).execute()
+                                        draft_picks.clear()
+                                    else:
+                                        supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", "BYE").execute()
+                                    draft_picks.add("BYE")
+                                    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                                    supabase.table("user_picks").insert({
+                                        "user_id": user_id,
+                                        "game_type": pool_slug,
+                                        "week": target_week,
+                                        "team_picked": "BYE",
+                                        "pick_state": "Finalized",
+                                        "submitted_by": actor_label,
+                                        "submitted_at": now_iso,
+                                        "updated_by": actor_label,
+                                        "updated_at": now_iso,
+                                    }).execute()
+                                    dlg.close()
+                                    ui.notify("BYE Finalized!", type="positive")
+                                    matchup_board.refresh()
+                                except Exception as err:
+                                    ui.notify(f"Error finalizing BYE: {err}", type="negative", timeout=8000)
 
                             ui.button("Yes, Finalize BYE", on_click=lock_bye, color="green")
                     dlg.open()
