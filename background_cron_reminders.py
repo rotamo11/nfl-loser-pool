@@ -76,18 +76,18 @@ def resolve_week_default_info(supabase: Client, current_week: int) -> tuple[str,
 def main():
     supabase_url = os.environ["SUPABASE_URL"]
     supabase_key = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ["SUPABASE_KEY"]
-    smtp_user = os.environ["SMTP_USER"]
-    smtp_pass = os.environ["SMTP_PASS"]
-    app_url = os.environ.get("APP_URL", "https://nfl-loser-pool-production.up.railway.app")
+    smtp_user = os.environ.get("SMTP_USER", "")
+    smtp_pass = os.environ.get("SMTP_PASS", "")
+    app_url = os.environ.get("APP_URL", "https://railway.app")
 
     supabase: Client = create_client(supabase_url, supabase_key)
     current_week = get_current_nfl_week()
 
     if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
         now_et = datetime.datetime.now(ET_ZONE)
-        # Allow Thursday 11 AM/12 PM ET window or Sunday 8 AM/9 AM ET window
-        valid_thu = (now_et.weekday() == 3 and now_et.hour == 11)
-        valid_sun = (now_et.weekday() == 6 and now_et.hour == 8)
+        # Allow Thursday 12:00-12:59 PM ET or Sunday 9:00-9:59 AM ET
+        valid_thu = (now_et.weekday() == 3 and now_et.hour == 12)
+        valid_sun = (now_et.weekday() == 6 and now_et.hour == 9)
         if not (valid_thu or valid_sun):
             print(f"Skipping off-timezone UTC cron slot (Current ET: {now_et.strftime('%a %I:%M %p %Z')}).")
             return
