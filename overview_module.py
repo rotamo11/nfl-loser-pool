@@ -335,7 +335,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
                                             clean_code = raw_team.replace("_SO", "").strip().upper()
                                             display_txt = f"{clean_code} 🎯" if is_so else clean_code
 
-                                            if state == "Correct":
+                                            if state == "Correct" or (clean_code == "BYE" and state == "Finalized"):
                                                 pill_cls = "bg-emerald-500/20 text-emerald-300 border-emerald-500/40" if is_dark else "bg-emerald-500/20 text-emerald-800 border-emerald-500/40"
                                             elif state == "Incorrect":
                                                 pill_cls = "bg-red-500/20 text-red-300 border-red-500/40" if is_dark else "bg-red-500/20 text-red-800 border-red-500/40"
