@@ -1,9 +1,13 @@
+import asyncio
+import datetime
+from zoneinfo import ZoneInfo
+import background_cron_reminders
+import lock_deadline
 import os
 import time
 from types import SimpleNamespace
 from nicegui import ui, app, run
 from supabase import create_client, Client
-
 from picks_module import render_picks_view
 from overview_module import render_overview_view
 from chat_module import render_chat_view
@@ -22,6 +26,47 @@ supabase_auth: Client = create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 app.add_static_files("/static", "static")
 
 AUTH_CACHE_TTL = 900  # Cache auth & admin status for 15 minutes per session
+ET_ZONE = ZoneInfo("America/New_York")
+
+def claim_cron_slot(job_key: str) -> bool:
+    """Atomically claims a unique job_key in Supabase so a slot never runs twice."""
+    try:
+        supabase.table("cron_execution_log").insert({"job_key": job_key}).execute()
+        return True
+    except Exception:
+        return False
+
+async def railway_scheduler_loop():
+    """Checks every 15 seconds for Thu 12:00 PM ET, Sun 9:00 AM ET, and Sun 12:00 PM ET."""
+    while True:
+        try:
+            now_et = datetime.datetime.now(ET_ZONE)
+            date_tag = now_et.strftime("%Y-%m-%d")
+
+            # 1. Thursday 12:00 PM ET -> Missing Pick & Default Team Reminders
+            if now_et.weekday() == 3 and now_et.hour == 12 and now_et.minute < 5:
+                if await run.io_bound(claim_cron_slot, f"reminders_thu_{date_tag}"):
+                    print(f"[Scheduler] Running Thursday 12:00 PM ET reminders ({date_tag})...")
+                    await run.io_bound(background_cron_reminders.main)
+
+            # 2. Sunday 9:00 AM ET -> Missing Pick & Default Team Reminders
+            if now_et.weekday() == 6 and now_et.hour == 9 and now_et.minute < 5:
+                if await run.io_bound(claim_cron_slot, f"reminders_sun_{date_tag}"):
+                    print(f"[Scheduler] Running Sunday 9:00 AM ET reminders ({date_tag})...")
+                    await run.io_bound(background_cron_reminders.main)
+
+            # 3. Sunday 12:00 PM ET -> Weekly Deadline Lock & Auto-Assign
+            if now_et.weekday() == 6 and now_et.hour == 12 and now_et.minute < 5:
+                if await run.io_bound(claim_cron_slot, f"deadline_lock_sun_{date_tag}"):
+                    print(f"[Scheduler] Running Sunday 12:00 PM ET deadline lock ({date_tag})...")
+                    await run.io_bound(lock_deadline.run_deadline_lock_job)
+
+        except Exception as err:
+            print(f"[Scheduler Error] {err}")
+
+        await asyncio.sleep(15)
+
+app.on_startup(lambda: asyncio.create_task(railway_scheduler_loop()))
 
 def get_authenticated_user():
     """Returns the active user (or masqueraded user), caching session checks for fast navigation."""
