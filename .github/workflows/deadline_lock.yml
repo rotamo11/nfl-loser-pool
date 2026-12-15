@@ -25,4 +25,5 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           APP_URL: ${{ secrets.APP_URL }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: python lock_deadline.py
