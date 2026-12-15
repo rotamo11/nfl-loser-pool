@@ -176,4 +176,4 @@ def run_deadline_lock_job():
     )
 
 if __name__ == "__main__":
-    main()
+    run_deadline_lock_job()
