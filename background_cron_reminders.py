@@ -134,14 +134,14 @@ def main():
             adm_body = (
                 f"Hey {adm_name},\n\n"
                 f"Please verify the Week {current_week} auto-pick default team before Sunday at NOON ET.\n\n"
-                f"Current Default Team: {default_team} ({status_note})\n\n"
+                f"Current Default Team: {default_team} - {status_note}\n\n"
                 f"Update or confirm in the Admin Console: \n\n{app_url}/admin\n"
             )
             adm_html = (
                 f'<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1e293b;max-width:600px;">'
                 f'<p>Hey {adm_name},</p>'
                 f'<p>Please verify the Week {current_week} auto-pick default team before Sunday at NOON ET.</p>'
-                f'<p><strong>Current Default Team:</strong> {default_team} ({status_note})</p>'
+                f'<p><strong>Current Default Team:</strong> {default_team} - {status_note}</p>'
                 f'<p><a href="{app_url}/admin" style="display:inline-block;padding:10px 18px;background:#1d3d70;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Open Admin Console</a></p>'
                 f'</div>'
             )
