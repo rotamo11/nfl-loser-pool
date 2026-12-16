@@ -231,17 +231,17 @@ def main():
 
         # 2. Concise lock-screen friendly message for ntfy Push
         push_lines = [
-            f"Week {current_week} ({pools_label} • {required_count} {pick_word} req):",
+            f"Week {current_week} ({pools_label} • {required_count} {pick_word} required):",
             *info["status_lines"],
         ]
         if info["has_confirmed"] and info["has_missing"]:
-            push_lines.append("Finalize Confirmed picks to reveal league picks, and submit missing picks before Sun Noon ET / kickoff to avoid auto-BYE/default.")
+            push_lines.append("Finalize Confirmed picks to reveal league picks, and submit missing picks before Sun Noon ET / kickoff to avoid auto-BYE/default{default_note}.")
         elif info["has_confirmed"]:
-            push_lines.append("Finalize now to reveal league picks, or leave Confirmed to edit until Sun Noon ET / kickoff.")
+            push_lines.append("Finalize now to reveal league picks, or leave Confirmed to edit until Sun Noon ET / earlier kickoff.")
         elif info["has_missing"]:
-            push_lines.append(f"Submit before Sun Noon ET / kickoff to avoid auto-BYE or default{default_note}.")
+            push_lines.append(f"Submit before Sun Noon ET / earlier kickoff to avoid auto-BYE or default{default_note}.")
 
-        subj = f"NFL Loser Pool: Week {current_week} Reminder"
+        subj = f"Week {current_week} Reminder"
         body = f"Hey {uname},\n\n" + "\n\n".join(email_parts) + f"\n\nManage your {pick_word} now:\n\n{app_url}\n"
         push_msg = "\n".join(push_lines)
 
