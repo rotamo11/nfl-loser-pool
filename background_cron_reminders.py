@@ -127,11 +127,11 @@ def main():
     for adm in admin_users:
         adm_name = adm.get("username") or "Admin"
         if has_email_cfg and adm.get("alert_email") and adm.get("email"):
-            adm_subj = f"Admin Check: Week {current_week} Default Pick is {default_team}"
+            adm_subj = f"Admin Check: Week {current_week} Default"
             adm_body = (
                 f"Hey {adm_name},\n\n"
                 f"Please verify the Week {current_week} auto-pick default team before Sunday at NOON ET.\n\n"
-                f"Current Default Team: {default_team} ({status_note})\n\n"
+                f"Current Default Team: {default_team} - {status_note}\n\n"
                 f"Update or confirm in the Admin Console: \n\n{app_url}/admin\n"
             )
             try:
@@ -144,8 +144,9 @@ def main():
             try:
                 send_ntfy_push(
                     adm_topic,
-                    f"Admin Check: Week {current_week} Default = {default_team}",
-                    f"Verify Week {current_week} default team ({default_team} - {status_note}) before Sunday at NOON ET.",
+                    f"Admin Check: Wk {current_week} Default",
+                    f"Verify Week {current_week} auto-pick default team before Sunday at NOON ET.\n\n"
+                    f"\n\nCurrent Default Team: {default_team} - {status_note}",
                     f"{app_url}/admin",
                 )
             except Exception as e:
@@ -205,7 +206,7 @@ def main():
                 f"by kickoff of an earlier game)."
             )
             push_parts.append(
-                f"Your Confirmed {pick_word} ({conf_summary}) for Week {current_week} are saved.\n\nFinalize now to lock in & reveal league picks, "
+                f"Your Confirmed {pick_word} ({conf_summary}) for Week {current_week} are saved. Finalize now to lock in & reveal league picks, "
                 f"or leave Confirmed to edit until Sunday NOON ET / earlier game kickoff."
             )
 
@@ -229,7 +230,7 @@ def main():
 
         subj = f"NFL Loser Pool Reminder: Week {current_week} Action Needed"
         body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your {pick_word} now:\n{app_url}\n"
-        push_msg = f"Hey {uname},\n\n" + " ".join(push_parts)
+        push_msg = f"Hey {uname},\n\n" + "\n\n".join(push_parts)
 
         if has_email_cfg and u.get("alert_email") and u.get("email"):
             try:
