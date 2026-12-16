@@ -369,6 +369,12 @@ def spa_shell(subpath: str = ""):
     ui.dark_mode(value=is_dark)
     ui.query("body").classes("bg-slate-950" if is_dark else "bg-slate-100")
 
+    ui.add_head_html("""
+        <link rel="icon" type="image/png" href="/static/loser-logo.png?v=2">
+        <link rel="shortcut icon" href="/static/favicon.ico?v=2">
+        <link rel="apple-touch-icon" href="/static/loser-logo.png?v=2">
+    """)
+
     # Sync active_route on initial page load / refresh
     app.storage.user["active_route"] = "/" + subpath.strip("/") if subpath.strip("/") else "/"
 
@@ -574,12 +580,14 @@ def render_first_login_password_box(user):
 
     btn = ui.button("Save Password & Continue", on_click=save_first_password, color="primary").classes("w-full font-bold")
 
+from pathlib import Path
+
 if __name__ in {"__main__", "__mp_main__"}:
     ui.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 8080)),
         title="NFL Loser Pool",
-        favicon="/static/favicon.ico",
+        favicon=Path("static/favicon.ico"),
         storage_secret=os.environ.get("STORAGE_SECRET", "nfl_loser_pool_secret_2026_key"),
         ws_max_size=16777216,
         reconnect_timeout=30.0,
