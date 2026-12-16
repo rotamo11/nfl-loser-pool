@@ -228,12 +228,12 @@ def main():
         email_parts = [
             f"Not all entries have been Finalized for Week {current_week} in the {pools_label} Pool ({required_count} {pick_word} required)."
         ]
+        email_parts.append(f"Week {current_week} Status:\n" + "\n".join(info["status_lines"]))
         if info["has_confirmed"]:
             email_parts.append(
                 "For Confirmed picks, you can Finalize now to reveal league picks, "
                 "or leave them Confirmed so you can continue making edits until Sunday NOON ET / earlier game kickoff when they will automatically become Finalized."
             )
-        email_parts.append(f"Week {current_week} Status:\n" + "\n".join(info["status_lines"]))
         if info["has_missing"]:
             email_parts.append(
                 f"Submit before Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) "
