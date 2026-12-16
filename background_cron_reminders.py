@@ -25,7 +25,7 @@ def get_required_picks(week: int, matches_count: int) -> int:
         return 2
     return max(1, matches_count)
 
-def send_smtp_email(smtp_user: str, smtp_pass: str, to_addr: str, subject: str, body: str):
+def send_smtp_email(smtp_user: str, smtp_pass: str, to_addr: str, subject: str, body: str, html_body: str = ""):
     webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
     webhook_secret = os.environ.get("GMAIL_WEBHOOK_SECRET", "").strip()
 
@@ -35,6 +35,7 @@ def send_smtp_email(smtp_user: str, smtp_pass: str, to_addr: str, subject: str, 
             "to": to_addr.strip(),
             "subject": subject,
             "body": body,
+            "htmlBody": html_body,
         }).encode("utf-8")
         req = urllib.request.Request(
             webhook_url,
@@ -57,6 +58,8 @@ def send_smtp_email(smtp_user: str, smtp_pass: str, to_addr: str, subject: str, 
     msg["To"] = to_addr.strip()
     msg["Subject"] = subject
     msg.set_content(body)
+    if html_body:
+        msg.add_alternative(html_body, subtype="html")
 
     with smtplib.SMTP_SSL(smtp_server, 465, local_hostname="localhost", timeout=15) as server:
         server.login(clean_user, clean_pass)
@@ -127,15 +130,23 @@ def main():
     for adm in admin_users:
         adm_name = adm.get("username") or "Admin"
         if has_email_cfg and adm.get("alert_email") and adm.get("email"):
-            adm_subj = f"Admin Check: Week {current_week} Default"
+            adm_subj = f"Admin Check: Week {current_week} Default Pick is {default_team}"
             adm_body = (
                 f"Hey {adm_name},\n\n"
                 f"Please verify the Week {current_week} auto-pick default team before Sunday at NOON ET.\n\n"
-                f"Current Default Team: {default_team} - {status_note}\n\n"
+                f"Current Default Team: {default_team} ({status_note})\n\n"
                 f"Update or confirm in the Admin Console: \n\n{app_url}/admin\n"
             )
+            adm_html = (
+                f'<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1e293b;max-width:600px;">'
+                f'<p>Hey {adm_name},</p>'
+                f'<p>Please verify the Week {current_week} auto-pick default team before Sunday at NOON ET.</p>'
+                f'<p><strong>Current Default Team:</strong> {default_team} ({status_note})</p>'
+                f'<p><a href="{app_url}/admin" style="display:inline-block;padding:10px 18px;background:#1d3d70;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Open Admin Console</a></p>'
+                f'</div>'
+            )
             try:
-                send_smtp_email(smtp_user, smtp_pass, adm["email"], adm_subj, adm_body)
+                send_smtp_email(smtp_user, smtp_pass, adm["email"], adm_subj, adm_body, html_body=adm_html)
             except Exception as e:
                 print(f"Admin email failed for {adm_name}: {e}")
 
@@ -231,7 +242,7 @@ def main():
 
         # 2. Concise lock-screen friendly message for ntfy Push
         push_lines = [
-            f"Week {current_week} ({pools_label} • {required_count} {pick_word} required):",
+            f"NFL Loser Pool Week {current_week} ({required_count} {pick_word} req'd):",
             *info["status_lines"],
         ]
         if info["has_confirmed"] and info["has_missing"]:
@@ -245,9 +256,21 @@ def main():
         body = f"Hey {uname},\n\n" + "\n\n".join(email_parts) + f"\n\nManage your {pick_word} now:\n\n{app_url}\n"
         push_msg = "\n".join(push_lines)
 
+        html_paragraphs = [f"<p>Hey {uname},</p>"]
+        for part in email_parts:
+            html_paragraphs.append(f"<p>{part.replace(chr(10), '<br>')}</p>")
+        html_paragraphs.append(
+            f'<p><a href="{app_url}" style="display:inline-block;padding:10px 18px;background:#1d3d70;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;">Manage Your {pick_word.title()} Now</a></p>'
+        )
+        html_body = (
+            f'<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#1e293b;max-width:600px;">'
+            f'{"".join(html_paragraphs)}'
+            f'</div>'
+        )
+
         if has_email_cfg and u.get("alert_email") and u.get("email"):
             try:
-                send_smtp_email(smtp_user, smtp_pass, u["email"], subj, body)
+                send_smtp_email(smtp_user, smtp_pass, u["email"], subj, body, html_body=html_body)
                 sent_emails += 1
             except Exception as e:
                 print(f"Email failed for {uname}: {e}")
