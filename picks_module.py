@@ -340,7 +340,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
                         chosen_team = away if sel_away else home
                         can_act = not (is_locked or is_db_fin)
                         with ui.row().classes("w-full gap-2 mt-2"):
-                            def save_confirm(t=chosen_team, early=is_early):
+                            def save_confirm(t=chosen_team):
                                 try:
                                     if max_picks == 1:
                                         supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).execute()
@@ -350,20 +350,19 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                         supabase.table("user_picks").delete().eq("user_id", user_id).eq("game_type", pool_slug).eq("week", target_week).eq("team_picked", t).execute()
                                         draft_picks.add(t)
 
-                                    state = "Finalized" if early else "Confirmed"
                                     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                     supabase.table("user_picks").insert({
                                         "user_id": user_id,
                                         "game_type": pool_slug,
                                         "week": target_week,
                                         "team_picked": t,
-                                        "pick_state": state,
+                                        "pick_state": "Confirmed",
                                         "submitted_by": actor_label,
                                         "submitted_at": now_iso,
                                         "updated_by": actor_label,
                                         "updated_at": now_iso,
                                     }).execute()
-                                    ui.notify(f"Pick {state}: {t}!", type="positive")
+                                    ui.notify(f"Pick Confirmed: {t}!", type="positive")
                                     matchup_board.refresh()
                                 except Exception as err:
                                     ui.notify(f"Error saving pick: {err}", type="negative", timeout=8000)
