@@ -246,7 +246,7 @@ def main():
             *info["status_lines"],
         ]
         if info["has_confirmed"] and info["has_missing"]:
-            push_lines.append("Finalize Confirmed picks to reveal league picks, and submit missing picks before Sun Noon ET / kickoff to avoid auto-BYE/default{default_note}.")
+            push_lines.append(f"Finalize Confirmed picks to reveal league picks, and submit missing picks before Sun Noon ET / kickoff to avoid auto-BYE/default{default_note}.")
         elif info["has_confirmed"]:
             push_lines.append("Finalize now to reveal league picks, or leave Confirmed to edit until Sun Noon ET / earlier kickoff.")
         elif info["has_missing"]:
