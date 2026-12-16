@@ -195,9 +195,12 @@ def main():
         if confirmed_entries:
             conf_summary = ", ".join(f"{pl}: {' & '.join(tms)}" for pl, tms in confirmed_entries)
             sections.append(
-                f"Your Confirmed {pick_word} for Week {current_week} ({conf_summary}) {'are' if current_week >= 15 else 'is'} saved.\n"
-                f"You can Finalize now to lock in your {pick_word} and immediately see everyone else's picks, "
-                f"or leave them Confirmed so you can continue making edits until Sunday at NOON ET (or by kickoff of an earlier game)."
+                f"Your Confirmed {pick_word} for Week {current_week}\n"
+                f"({conf_summary}) {'are' if current_week >= 15 else 'is'} saved.\n\n"
+                f"You can Finalize now to lock in your {pick_word} and\n"
+                f"immediately see everyone else's picks, or leave them\n"
+                f"Confirmed so you can continue making edits until\n"
+                f"Sunday at NOON ET (or by kickoff of an earlier game)."
             )
             push_parts.append(
                 f"Confirmed Week {current_week} {pick_word} ({conf_summary}): Finalize now to lock in & reveal league picks, "
@@ -207,9 +210,13 @@ def main():
         if missing_pools:
             pools_label = " & ".join(missing_pools)
             sections.append(
-                f"You still need to Confirm or Finalize your Week {current_week} {pick_word} for the {pools_label} Pool.\n"
-                f"Submit before Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) "
-                f"or the highest favored/ranked team that still has yet to play this week{default_note}."
+                f"You still need to Confirm or Finalize your\n"
+                f"Week {current_week} {pick_word} for the {pools_label} Pool.\n\n"
+                f"Submit before Sunday at NOON ET (or by kickoff\n" 
+                f"of an earlier game) to avoid being given your\n"
+                f"BYE (if available) or the highest favored /\n"
+                f"ranked team that still has yet to play this\n"
+                f"week{default_note}."
             )
             push_parts.append(
                 f"Missing Week {current_week} {pick_word} for {pools_label} Pool — Confirm or Finalize before Sunday NOON ET / earlier game kickoff."
