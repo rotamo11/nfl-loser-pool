@@ -152,7 +152,7 @@ def main():
             except Exception as e:
                 print(f"Admin push failed for {adm_name}: {e}")
 
-    # --- 2. PLAYER PICK REMINDERS (MISSING & UNFINALIZED CONFIRMED PICKS) ---
+    # --- 2. PLAYER PICK REMINDERS (ALL MULTI-PICK SCENARIOS) ---
     regs = supabase.table("tournament_registrations").select(
         "user_id, game_type, is_enrolled, bracket_status"
     ).eq("is_enrolled", True).neq("bracket_status", "Eliminated").execute().data or []
@@ -164,23 +164,46 @@ def main():
     matches = supabase.table("nfl_schedule").select("id").eq("week", current_week).execute().data or []
     required_count = get_required_picks(current_week, len(matches))
 
-    # Track per-user status across pools: {"missing": [pool_labels], "confirmed": [(pool_label, [teams])]}
+    # Build per-user status across each active pool that isn't 100% Finalized
     reminders_by_user = {}
     for r in regs:
         uid = str(r["user_id"])
         gtype = r["game_type"]
         pool_lbl = gtype.replace("_", " ")
         u_wk = [p for p in week_picks if str(p["user_id"]) == uid and p["game_type"] == gtype]
-        conf_teams = [(p.get("team_picked") or "").replace("_SO", "").upper() for p in u_wk if p.get("pick_state") == "Confirmed"]
 
-        if conf_teams:
-            reminders_by_user.setdefault(uid, {"missing": [], "confirmed": []})["confirmed"].append((pool_lbl, conf_teams))
-        if len(u_wk) < required_count:
-            reminders_by_user.setdefault(uid, {"missing": [], "confirmed": []})["missing"].append(pool_lbl)
+        fin_cnt = sum(1 for p in u_wk if p.get("pick_state") in ["Finalized", "Correct", "Incorrect"])
+        if fin_cnt >= required_count:
+            # Scenario 1: All required picks are already Finalized -> skip this pool
+            continue
+
+        has_confirmed = any(p.get("pick_state") == "Confirmed" for p in u_wk)
+        has_missing = len(u_wk) < required_count
+
+        if u_wk:
+            saved_str = ", ".join(
+                f"{(p.get('team_picked') or '').replace('_SO', '').upper()} ({p.get('pick_state')})"
+                for p in u_wk
+            )
+        else:
+            saved_str = f"No saved {'picks' if required_count > 1 else 'pick'}"
+
+        entry = reminders_by_user.setdefault(uid, {
+            "pools": [],
+            "status_lines": [],
+            "has_confirmed": False,
+            "has_missing": False,
+        })
+        entry["pools"].append(pool_lbl)
+        entry["status_lines"].append(f"{pool_lbl} Pool: {saved_str}")
+        if has_confirmed:
+            entry["has_confirmed"] = True
+        if has_missing:
+            entry["has_missing"] = True
 
     sent_emails, sent_pushes = 0, 0
     default_note = f" ({default_team})" if default_team != "NONE SET" else ""
-    pick_word = "picks" if current_week >= 15 else "pick"
+    pick_word = "picks" if required_count > 1 else "pick"
 
     for uid, info in reminders_by_user.items():
         u = user_map.get(uid)
@@ -188,51 +211,30 @@ def main():
             continue
 
         uname = u.get("username") or "Player"
-        missing_pools = info["missing"]
-        confirmed_entries = info["confirmed"]
+        pools_label = " & ".join(info["pools"])
 
-        sections = []
-        push_parts = []
+        parts = [
+            f"Not all entries have been Finalized for Week {current_week} in the {pools_label} Pool ({required_count} {pick_word} required)."
+        ]
 
-        if confirmed_entries:
-            conf_summary = ", ".join(f"{pl}: {' & '.join(tms)}" for pl, tms in confirmed_entries)
-            sections.append(
-                f"Your Confirmed {pick_word} for Week {current_week} \n"
-                f"({conf_summary}) {'are' if current_week >= 15 else 'is'} saved. \n\n"
-                f"You can Finalize now to lock in your {pick_word} \n"
-                f"and immediately see everyone else's picks, \n"
-                f"or leave them Confirmed so you can continue \n"
-                f"making edits until Sunday at NOON ET (or \n"
-                f"by kickoff of an earlier game)."
-            )
-            push_parts.append(
-                f"Your Confirmed {pick_word} ({conf_summary}) for Week {current_week} are saved. Finalize now to lock in & reveal league picks, "
-                f"or leave Confirmed to edit until Sunday NOON ET / earlier game kickoff."
+        if info["has_confirmed"]:
+            parts.append(
+                "For Confirmed picks, you can Finalize now to reveal league picks, "
+                "or leave them Confirmed so you can continue making edits until Sunday NOON ET / earlier game kickoff when they will automatically become Finalized."
             )
 
-        if missing_pools:
-            pools_label = " & ".join(missing_pools)
-            sections.append(
-                f"You still need to Confirm or Finalize your \n"
-                f"Week {current_week} {pick_word} for the {pools_label} Pool. \n\n"
-                f"Submit before Sunday at NOON ET (or by \n" 
-                f"kickoff of an earlier game) to avoid being \n"
-                f"given your BYE (if available) or the highest \n"
-                f"favored/ranked team that still has yet to \n"
-                f"play this week{default_note}."
-            )
-            push_parts.append(
-                f"You still need to Confirm or Finalize your Week {current_week} {pick_word} for the {pools_label} Pool. Submit before Sunday NOON ET / earlier game kickoff "
-                f"to avoid being given your BYE (if available) or the highest favored/ranked team that still has yet to play this week{default_note}."
+        status_block = f"Week {current_week} Status:\n" + "\n".join(info["status_lines"])
+        parts.append(status_block)
+
+        if info["has_missing"]:
+            parts.append(
+                f"Submit before Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) "
+                f"or the highest favored/ranked team that still has yet to play this week{default_note}."
             )
 
-        if not sections:
-            continue
-
-        subj = f"Week {current_week} Reminder"
-        body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your {pick_word} now:\n{app_url}\n"
-        #push_msg = f"Hey {uname},\n\n" + "\n\n".join(push_parts)
-        push_msg = push_parts
+        subj = f"NFL Loser Pool Reminder: Week {current_week} Action Needed"
+        body = f"Hey {uname},\n\n" + "\n\n".join(parts) + f"\n\nManage your {pick_word} now:\n\n{app_url}\n"
+        push_msg = f"Hey {uname},\n\n" + "\n\n".join(parts)
 
         if has_email_cfg and u.get("alert_email") and u.get("email"):
             try:
@@ -249,7 +251,7 @@ def main():
             except Exception as e:
                 print(f"Push failed for {uname}: {e}")
 
-    print(f"Week {current_week} reminders complete: {sent_emails} email(s), {sent_pushes} personal push alert(s) sent.")
+    print(f"Week {current_week} reminders complete: {sent_emails} emails, {sent_pushes} personal push alerts sent.")
 
 if __name__ == "__main__":
     main()
