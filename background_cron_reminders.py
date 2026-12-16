@@ -26,6 +26,28 @@ def get_required_picks(week: int, matches_count: int) -> int:
     return max(1, matches_count)
 
 def send_smtp_email(smtp_user: str, smtp_pass: str, to_addr: str, subject: str, body: str):
+    webhook_url = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
+    webhook_secret = os.environ.get("GMAIL_WEBHOOK_SECRET", "").strip()
+
+    if webhook_url and webhook_secret:
+        payload = json.dumps({
+            "secret": webhook_secret,
+            "to": to_addr.strip(),
+            "subject": subject,
+            "body": body,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            webhook_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            res_data = json.loads(resp.read().decode("utf-8"))
+            if not res_data.get("ok"):
+                raise RuntimeError(f"Gmail webhook error: {res_data.get('error')}")
+        return
+
     clean_user = smtp_user.strip()
     clean_pass = smtp_pass.replace(" ", "").strip()
     smtp_server = ".".join(["smtp", "gmail", "com"])
@@ -79,6 +101,10 @@ def main():
     smtp_user = os.environ.get("SMTP_USER", "")
     smtp_pass = os.environ.get("SMTP_PASS", "")
     app_url = os.environ.get("APP_URL", "https://railway.app")
+    has_email_cfg = bool(
+        (os.environ.get("GMAIL_WEBHOOK_URL") and os.environ.get("GMAIL_WEBHOOK_SECRET"))
+        or (smtp_user and smtp_pass)
+    )
 
     supabase: Client = create_client(supabase_url, supabase_key)
     current_week = get_current_nfl_week()
@@ -99,7 +125,7 @@ def main():
 
     for adm in admin_users:
         adm_name = adm.get("username") or "Admin"
-        if smtp_user and smtp_pass and adm.get("alert_email") and adm.get("email"):
+        if has_email_cfg and adm.get("alert_email") and adm.get("email"):
             adm_subj = f"Admin Check: Week {current_week} Default Pick is {default_team}"
             adm_body = (
                 f"Hey {adm_name},\n\n"
@@ -152,6 +178,7 @@ def main():
 
     sent_emails, sent_pushes = 0, 0
     default_note = f" ({default_team})" if default_team != "NONE SET" else ""
+    pick_word = "picks" if current_week >= 15 else "pick"
 
     for uid, info in reminders_by_user.items():
         u = user_map.get(uid)
@@ -168,34 +195,34 @@ def main():
         if confirmed_entries:
             conf_summary = ", ".join(f"{pl}: {' & '.join(tms)}" for pl, tms in confirmed_entries)
             sections.append(
-                f"Your Confirmed pick(s) for Week {current_week} ({conf_summary}) are saved.\n"
-                f"You can Finalize now to lock in your pick(s) and immediately see everyone else's picks, "
+                f"Your Confirmed {pick_word} for Week {current_week} ({conf_summary}) {'are' if current_week >= 15 else 'is'} saved.\n"
+                f"You can Finalize now to lock in your {pick_word} and immediately see everyone else's picks, "
                 f"or leave them Confirmed so you can continue making edits until Sunday at NOON ET (or by kickoff of an earlier game)."
             )
             push_parts.append(
-                f"Confirmed Week {current_week} pick ({conf_summary}): Finalize now to lock in & reveal league picks, "
+                f"Confirmed Week {current_week} {pick_word} ({conf_summary}): Finalize now to lock in & reveal league picks, "
                 f"or leave Confirmed to edit until Sunday NOON ET / earlier game kickoff."
             )
 
         if missing_pools:
             pools_label = " & ".join(missing_pools)
             sections.append(
-                f"You still need to Confirm or Finalize your Week {current_week} pick(s) for the {pools_label} Pool.\n"
+                f"You still need to Confirm or Finalize your Week {current_week} {pick_word} for the {pools_label} Pool.\n"
                 f"Submit before Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) "
                 f"or the highest favored/ranked team that still has yet to play this week{default_note}."
             )
             push_parts.append(
-                f"Missing Week {current_week} pick for {pools_label} Pool — Confirm or Finalize before Sunday NOON ET / earlier game kickoff."
+                f"Missing Week {current_week} {pick_word} for {pools_label} Pool — Confirm or Finalize before Sunday NOON ET / earlier game kickoff."
             )
 
         if not sections:
             continue
 
         subj = f"NFL Loser Pool Reminder: Week {current_week} Action Needed"
-        body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your picks now:\n\n{app_url}\n"
+        body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your {pick_word} now:\n\n{app_url}\n"
         push_msg = f"Hey {uname}, " + " ".join(push_parts)
 
-        if smtp_user and smtp_pass and u.get("alert_email") and u.get("email"):
+        if has_email_cfg and u.get("alert_email") and u.get("email"):
             try:
                 send_smtp_email(smtp_user, smtp_pass, u["email"], subj, body)
                 sent_emails += 1
@@ -210,7 +237,7 @@ def main():
             except Exception as e:
                 print(f"Push failed for {uname}: {e}")
 
-    print(f"Week {current_week} reminders complete: {sent_emails} emails, {sent_pushes} personal push alerts sent.")
+    print(f"Week {current_week} reminders complete: {sent_emails} email(s), {sent_pushes} personal push alert(s) sent.")
 
 if __name__ == "__main__":
     main()
