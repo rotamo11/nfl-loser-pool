@@ -213,28 +213,37 @@ def main():
         uname = u.get("username") or "Player"
         pools_label = " & ".join(info["pools"])
 
-        parts = [
+        # 1. Full detailed message for Email
+        email_parts = [
             f"Not all entries have been Finalized for Week {current_week} in the {pools_label} Pool ({required_count} {pick_word} required)."
         ]
-
         if info["has_confirmed"]:
-            parts.append(
+            email_parts.append(
                 "For Confirmed picks, you can Finalize now to reveal league picks, "
                 "or leave them Confirmed so you can continue making edits until Sunday NOON ET / earlier game kickoff when they will automatically become Finalized."
             )
-
-        status_block = f"Week {current_week} Status:\n" + "\n".join(info["status_lines"])
-        parts.append(status_block)
-
+        email_parts.append(f"Week {current_week} Status:\n" + "\n".join(info["status_lines"]))
         if info["has_missing"]:
-            parts.append(
+            email_parts.append(
                 f"Submit before Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) "
                 f"or the highest favored/ranked team that still has yet to play this week{default_note}."
             )
 
-        subj = f"NFL Loser Pool Reminder: Week {current_week} Action Needed"
-        body = f"Hey {uname},\n\n" + "\n\n".join(parts) + f"\n\nManage your {pick_word} now:\n\n{app_url}\n"
-        push_msg = f"Hey {uname},\n\n" + "\n\n".join(parts)
+        # 2. Concise lock-screen friendly message for ntfy Push
+        push_lines = [
+            f"Week {current_week} ({pools_label} • {required_count} {pick_word} req):",
+            *info["status_lines"],
+        ]
+        if info["has_confirmed"] and info["has_missing"]:
+            push_lines.append("Finalize Confirmed picks to reveal league picks, and submit missing picks before Sun Noon ET / kickoff to avoid auto-BYE/default.")
+        elif info["has_confirmed"]:
+            push_lines.append("Finalize now to reveal league picks, or leave Confirmed to edit until Sun Noon ET / kickoff.")
+        elif info["has_missing"]:
+            push_lines.append(f"Submit before Sun Noon ET / kickoff to avoid auto-BYE or default{default_note}.")
+
+        subj = f"NFL Loser Pool: Week {current_week} Reminder"
+        body = f"Hey {uname},\n\n" + "\n\n".join(email_parts) + f"\n\nManage your {pick_word} now:\n\n{app_url}\n"
+        push_msg = "\n".join(push_lines)
 
         if has_email_cfg and u.get("alert_email") and u.get("email"):
             try:
@@ -251,7 +260,7 @@ def main():
             except Exception as e:
                 print(f"Push failed for {uname}: {e}")
 
-    print(f"Week {current_week} reminders complete: {sent_emails} emails, {sent_pushes} personal push alerts sent.")
+    print(f"Week {current_week} reminders complete: {sent_emails} email(s), {sent_pushes} push alert(s) sent.")
 
 if __name__ == "__main__":
     main()
