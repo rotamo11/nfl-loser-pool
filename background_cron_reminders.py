@@ -222,7 +222,8 @@ def main():
                 f"play this week{default_note}."
             )
             push_parts.append(
-                f"Your Week {current_week} {pick_word} for the {pools_label} Pool are missing. Confirm or Finalize before Sunday NOON ET / earlier game kickoff."
+                f"You still need to Confirm or Finalize your Week {current_week} {pick_word} for the {pools_label} Pool. Submit before Sunday NOON ET / earlier game kickoff "
+                f"to avoid being given your BYE (if available) or the highest favored/ranked team that still has yet to play this week{default_note}."
             )
 
         if not sections:
