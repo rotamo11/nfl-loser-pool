@@ -44,7 +44,7 @@ async def railway_scheduler_loop():
             date_tag = now_et.strftime("%Y-%m-%d")
 
             # 1. Thursday 12:00 PM ET -> Missing Pick & Default Team Reminders
-            if now_et.weekday() == 2 and now_et.hour == 17 and now_et.minute < 59:
+            if now_et.weekday() == 3 and now_et.hour == 12 and now_et.minute < 5:
                 if await run.io_bound(claim_cron_slot, f"reminders_thu_{date_tag}"):
                     print(f"[Scheduler] Running Thursday 12:00 PM ET reminders ({date_tag})...")
                     await run.io_bound(background_cron_reminders.main)
