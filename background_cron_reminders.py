@@ -74,6 +74,7 @@ def send_ntfy_push(topic: str, title: str, message: str, click_url: str = ""):
         "Title": title,
         "Priority": "high",
         "Icon": icon_url,
+        "Markdown": "yes",
         "Content-Type": "text/plain; charset=utf-8",
     }
     if click_url:
@@ -197,13 +198,14 @@ def main():
             sections.append(
                 f"Your Confirmed {pick_word} for Week {current_week}\n"
                 f"({conf_summary}) {'are' if current_week >= 15 else 'is'} saved.\n\n"
-                f"You can Finalize now to lock in your {pick_word} and\n"
-                f"immediately see everyone else's picks, or leave them\n"
-                f"Confirmed so you can continue making edits until\n"
-                f"Sunday at NOON ET (or by kickoff of an earlier game)."
+                f"You can Finalize now to lock in your {pick_word}\n"
+                f"and immediately see everyone else's picks,\n"
+                f"or leave them Confirmed so you can continue\n"
+                f"making edits until Sunday at NOON ET (or by"
+                f"kickoff of an earlier game)."
             )
             push_parts.append(
-                f"Confirmed Week {current_week} {pick_word} ({conf_summary}): Finalize now to lock in & reveal league picks, "
+                f"Your Confirmed {pick_word} ({conf_summary}) for Week {current_week} are saved.\n\nFinalize now to lock in & reveal league picks, "
                 f"or leave Confirmed to edit until Sunday NOON ET / earlier game kickoff."
             )
 
@@ -212,22 +214,22 @@ def main():
             sections.append(
                 f"You still need to Confirm or Finalize your\n"
                 f"Week {current_week} {pick_word} for the {pools_label} Pool.\n\n"
-                f"Submit before Sunday at NOON ET (or by kickoff\n" 
-                f"of an earlier game) to avoid being given your\n"
-                f"BYE (if available) or the highest favored /\n"
-                f"ranked team that still has yet to play this\n"
-                f"week{default_note}."
+                f"Submit before Sunday at NOON ET (or by\n" 
+                f"kickoff of an earlier game) to avoid being\n"
+                f"given your BYE (if available) or the highest\n"
+                f"favored/ranked team that still has yet to\n"
+                f"play this week{default_note}."
             )
             push_parts.append(
-                f"Missing Week {current_week} {pick_word} for {pools_label} Pool — Confirm or Finalize before Sunday NOON ET / earlier game kickoff."
+                f"Your Week {current_week} {pick_word} for the {pools_label} Pool are missing. Confirm or Finalize before Sunday NOON ET / earlier game kickoff."
             )
 
         if not sections:
             continue
 
         subj = f"NFL Loser Pool Reminder: Week {current_week} Action Needed"
-        body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your {pick_word} now:\n\n{app_url}\n"
-        push_msg = f"Hey {uname}, " + " ".join(push_parts)
+        body = f"Hey {uname},\n\n" + "\n\n".join(sections) + f"\n\nManage your {pick_word} now:\n{app_url}\n"
+        push_msg = f"Hey {uname},\n\n" + " ".join(push_parts)
 
         if has_email_cfg and u.get("alert_email") and u.get("email"):
             try:
