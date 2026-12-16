@@ -579,7 +579,7 @@ if __name__ in {"__main__", "__mp_main__"}:
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 8080)),
         title="NFL Loser Pool",
-        favicon="static/loser-logo.png",
+        favicon="/static/loser-logo.png",
         storage_secret=os.environ.get("STORAGE_SECRET", "nfl_loser_pool_secret_2026_key"),
         ws_max_size=16777216,
         reconnect_timeout=30.0,
