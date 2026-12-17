@@ -14,6 +14,7 @@ from background_cron_reminders import (
     send_smtp_email,
     send_ntfy_push,
     resolve_week_default_info,
+    resolve_week_default_teams,
     get_required_picks,
 )
 
@@ -147,31 +148,35 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
         "id, user_id, game_type, week, team_picked, pick_state"
     ).execute().data or []
     matches = supabase.table("nfl_schedule").select("id").eq("week", target_week).execute().data or []
-    required_count = 1 if target_week <= 14 else (2 if target_week <= 18 else max(1, len(matches)))
+    required_count = get_required_picks(target_week, len(matches))
 
-    def_rows = supabase.table("default_picks").select("week, team").order("week", desc=False).execute().data or []
-    def_map = {int(r["week"]): r["team"].upper().strip() for r in def_rows if r.get("team")}
-    default_team = def_map.get(target_week)
-    if not default_team:
-        prior = [w for w in sorted(def_map.keys(), reverse=True) if w < target_week]
-        first_prior = next(iter(prior), None)
-        if first_prior is not None:
-            default_team = def_map[first_prior]
-            supabase.table("default_picks").upsert({
+    default_teams, _ = resolve_week_default_teams(supabase, target_week, required_count)
+    for idx_sl, tm in enumerate(default_teams, start=1):
+        supabase.table("default_picks").upsert(
+            {
                 "week": target_week,
-                "team": default_team,
-                "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()
-            }).execute()
+                "slot": idx_sl,
+                "team": tm,
+                "created_at": now_iso,
+            },
+            on_conflict="week,slot",
+        ).execute()
 
     auto_byes, auto_defaults, no_picks = 0, 0, 0
     for r in regs:
         uid, gtype = str(r["user_id"]), r["game_type"]
         user_pool_picks = [p for p in all_picks if str(p["user_id"]) == uid and p["game_type"] == gtype]
-        missing_slots = required_count - sum(1 for p in user_pool_picks if p["week"] == target_week)
+        current_week_picks = [p for p in user_pool_picks if p["week"] == target_week]
+        missing_slots = required_count - len(current_week_picks)
         if missing_slots <= 0:
             continue
 
+        already_picked_wk = {
+            (p.get("team_picked") or "").replace("_SO", "").upper().strip()
+            for p in current_week_picks
+        }
         bye_used = any((p.get("team_picked") or "").upper().strip() == "BYE" for p in user_pool_picks)
+
         for _ in range(missing_slots):
             if not bye_used:
                 new_row = {
@@ -183,18 +188,23 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
+                already_picked_wk.add("BYE")
                 bye_used = True
                 auto_byes += 1
-            elif default_team:
+                continue
+
+            next_default = next((t for t in default_teams if t not in already_picked_wk), None)
+            if next_default:
                 new_row = {
                     "user_id": uid, "game_type": gtype, "week": target_week,
-                    "team_picked": default_team, "pick_state": "Finalized",
+                    "team_picked": next_default, "pick_state": "Finalized",
                     "submitted_by": dl_actor, "submitted_at": now_iso,
                     "updated_by": dl_actor, "updated_at": now_iso,
                 }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
+                already_picked_wk.add(next_default)
                 auto_defaults += 1
             else:
                 new_row = {
@@ -207,6 +217,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
                 no_picks += 1
+
     for r in regs:
         uid, gtype = str(r["user_id"]), r["game_type"]
         losses = sum(1 for p in all_picks if str(p["user_id"]) == uid and p["game_type"] == gtype and p.get("pick_state") == "Incorrect")
@@ -216,9 +227,10 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
         if new_status != r.get("bracket_status"):
             supabase.table("tournament_registrations").update({"bracket_status": new_status}).eq("id", r["id"]).execute()
 
+    defaults_label = ", ".join(default_teams) if default_teams else "None"
     return (
         f"Week {target_week} lock complete: {len(confirmed_picks)} finalized, "
-        f"{auto_byes} auto-BYEs, {auto_defaults} default picks ({default_team or 'None'}), {no_picks} NO_PICK losses."
+        f"{auto_byes} auto-BYEs, {auto_defaults} default picks ({defaults_label}), {no_picks} NO_PICK losses."
     )
 
 def execute_manual_reminders(supabase, target_week: int, admin_only_uid: str | None = None) -> str:
@@ -288,6 +300,7 @@ def execute_manual_reminders(supabase, target_week: int, admin_only_uid: str | N
 
     scope = "Test (Admin Only)" if admin_only_uid else "All Missing Players"
     return f"Week {target_week} reminders ({scope}): {admin_sent} admin alerts, {sent_emails} player emails, {sent_pushes} push alerts sent."
+
 async def render_admin_view(supabase, user, on_badge_change=None):
     is_masquerading = bool(app.storage.user.get("masquerade_uid"))
     if is_masquerading or not (app.storage.user.get("is_admin_cached") or is_admin_user(supabase, user)):
@@ -573,47 +586,104 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             sel_week.on_value_change(lambda: results_panel.refresh())
             results_panel()
         with ui.tab_panel(t_deadline).classes("px-0"):
-            ui.label("Weekly Auto-Pick Default Team").classes("text-base font-extrabold mb-1")
+            ui.label("Weekly Auto-Pick Default Teams (Ordered: 1 = Highest Favored)").classes("text-base font-extrabold mb-1")
             def_week_opts = {w: get_week_label(w) for w in range(1, 23)}
-
-            with ui.row().classes("w-full items-center gap-3 mb-2 flex-wrap"):
-                def_week_sel = ui.select(def_week_opts, value=current_week, label="Select Week (Wed-Tue)").classes("w-48")
-                team_sel = ui.select([], label="Default Team").classes("w-40")
-
-                def save_default_team():
-                    w_num = def_week_sel.value
-                    chosen = (team_sel.value or "").strip().upper()
-                    if chosen:
-                        supabase.table("default_picks").upsert({"week": w_num, "team": chosen, "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}).execute()
-                        ui.notify(f"Saved {chosen} as Week {w_num} default pick!", type="positive")
-                        default_pick_status.refresh()
-                        missing_picks_preview.refresh()
-
-                ui.button("Save Week Default", on_click=save_default_team, color="primary").classes("font-bold")
+            def_week_sel = ui.select(def_week_opts, value=current_week, label="Select Week (Wed-Tue)").classes("w-48 mb-2")
+            slot_selects: dict[int, ui.select] = {}
+            active_defaults_holder: dict[str, list[str]] = {"teams": []}
 
             @ui.refreshable
             def default_pick_status():
                 w_num = def_week_sel.value
-                all_defs = supabase.table("default_picks").select("*").order("week", desc=False).execute().data or []
-                def_map = {int(d["week"]): d["team"].upper() for d in all_defs}
-                saved_exact = def_map.get(w_num)
-                prior_weeks = [w for w in sorted(def_map.keys(), reverse=True) if w < w_num]
-                first_prior = next(iter(prior_weeks), None)
-                inherited = def_map[first_prior] if (not saved_exact and first_prior is not None) else None
-                active_team = saved_exact or inherited or "SEA"
+                wk_matches = sorted(
+                    [m for m in cache["sched"] if m["week"] == w_num],
+                    key=lambda m: (0, str(m["kickoff_time"]), m["id"]) if m.get("kickoff_time") else (1, "", m["id"]),
+                )
+                req_cnt = get_required_picks(w_num, len(wk_matches))
+                all_defs = (
+                    supabase.table("default_picks")
+                    .select("week, slot, team")
+                    .order("week", desc=False)
+                    .order("slot", desc=False)
+                    .execute()
+                    .data or []
+                )
+                cur_map = {
+                    int(d.get("slot") or 1): d["team"].upper().strip()
+                    for d in all_defs
+                    if int(d["week"]) == w_num and d.get("team")
+                }
+                prior_weeks = sorted({int(d["week"]) for d in all_defs if int(d["week"]) < w_num}, reverse=True)
+                prior_map: dict[int, dict[int, str]] = {}
+                for d in all_defs:
+                    wk_d = int(d["week"])
+                    if wk_d < w_num and d.get("team"):
+                        prior_map.setdefault(wk_d, {})[int(d.get("slot") or 1)] = d["team"].upper().strip()
 
-                wk_matches = [m for m in cache["sched"] if m["week"] == w_num]
-                teams_set = {t.upper() for m in wk_matches for t in (m.get("away_team"), m.get("home_team")) if t} or {"SEA"}
-                sorted_teams = sorted(teams_set | {active_team})
-                team_sel.options, team_sel.value = sorted_teams, active_team
-                team_sel.update()
+                teams_set = {
+                    t.upper()
+                    for m in wk_matches
+                    for t in (m.get("away_team"), m.get("home_team"))
+                    if t and not t.upper().startswith("TBD")
+                } or {"SEA"}
 
-                if saved_exact:
-                    ui.label(f"Explicitly saved for Week {w_num}: {saved_exact}").classes("text-xs font-bold text-emerald-600 dark:text-emerald-400 mb-2")
-                elif inherited:
-                    ui.label(f"Not yet saved for Week {w_num} — will auto-inherit prior default: {inherited}").classes("text-xs font-bold text-amber-600 dark:text-amber-400 mb-2")
+                slot_selects.clear()
+                resolved_list: list[str] = []
+                with ui.row().classes("w-full items-center gap-3 mb-2 flex-wrap"):
+                    for sl in range(1, req_cnt + 1):
+                        if w_num >= 19 and sl <= len(wk_matches):
+                            m_ref = wk_matches[sl - 1]
+                            pair_opts = [
+                                t.upper()
+                                for t in (m_ref.get("away_team"), m_ref.get("home_team"))
+                                if t and not t.upper().startswith("TBD")
+                            ]
+                            opts = sorted(set(pair_opts)) if pair_opts else sorted(teams_set)
+                            lbl = f"Default Team {sl} ({m_ref['away_team']} @ {m_ref['home_team']})"
+                        else:
+                            opts = sorted(teams_set)
+                            lbl = f"Default Team {sl}"
+
+                        init_val = cur_map.get(sl)
+                        if not init_val:
+                            for pw in prior_weeks:
+                                cand = prior_map.get(pw, {}).get(sl) or prior_map.get(pw, {}).get(1)
+                                if cand and cand not in resolved_list:
+                                    init_val = cand
+                                    break
+                        if not init_val:
+                            init_val = next((t for t in opts if t not in resolved_list), opts[0])
+                        if init_val not in opts:
+                            opts = sorted(set(opts) | {init_val})
+
+                        slot_selects[sl] = ui.select(opts, value=init_val, label=lbl).classes("w-56")
+                        resolved_list.append(init_val)
+
+                    def save_default_teams():
+                        chosen_vals = [(slot_selects[s].value or "").strip().upper() for s in sorted(slot_selects)]
+                        if len(set(chosen_vals)) < len(chosen_vals):
+                            ui.notify("Each Default Team slot must be a distinct team.", type="negative")
+                            return
+                        now_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                        for s_idx, tm_val in enumerate(chosen_vals, start=1):
+                            supabase.table("default_picks").upsert(
+                                {"week": w_num, "slot": s_idx, "team": tm_val, "created_at": now_str},
+                                on_conflict="week,slot",
+                            ).execute()
+                        ui.notify(f"Saved Week {w_num} defaults: {', '.join(chosen_vals)}", type="positive")
+                        default_pick_status.refresh()
+                        missing_picks_preview.refresh()
+
+                    ui.button("Save Week Defaults", on_click=save_default_teams, color="primary").classes("font-bold")
+
+                active_defaults_holder["teams"] = resolved_list
+                if len(cur_map) >= req_cnt:
+                    summary = ", ".join(f"{s}: {cur_map[s]}" for s in range(1, req_cnt + 1))
+                    ui.label(f"Explicitly saved for Week {w_num} — {summary}").classes("text-xs font-bold text-emerald-600 dark:text-emerald-400 mb-2")
                 else:
-                    ui.label(f"No default saved yet for Week {w_num}.").classes("text-xs font-bold text-red-500 mb-2")
+                    ui.label(f"Not all {req_cnt} default slot(s) saved yet for Week {w_num} (active fallback: {', '.join(resolved_list)}).").classes(
+                        "text-xs font-bold text-amber-600 dark:text-amber-400 mb-2"
+                    )
 
             default_pick_status()
             ui.separator().classes("my-5")
@@ -677,13 +747,16 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 def copy_reminder_body():
                     w_target = def_week_sel.value
                     week_label = get_week_label(w_target)
-                    default_pick = (team_sel.value or "SEA").strip().upper()
+                    active_defaults = active_defaults_holder["teams"]
+                    default_str = ", ".join(active_defaults) if active_defaults else "NONE SET"
+                    pick_word = "picks" if len(active_defaults) > 1 or w_target >= 15 else "pick"
                     app_url = os.environ.get("APP_URL", "https://railway.app").rstrip("/")
 
                     body_txt = (
-                        f"You still need to submit your {week_label} pick(s) for the Loser Pool.\n\n"
-                        f"You have until Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) or the highest favored/ranked team that still has yet to play this week which is {default_pick}.\n\n"
-                        f"Submit your pick now: \n\n{app_url}\n"
+                        f"You still need to submit your {week_label} {pick_word} for the Loser Pool.\n\n"
+                        f"You have until Sunday at NOON ET (or by kickoff of an earlier game) to avoid being given your BYE (if available) "
+                        f"or the highest favored/ranked team(s) that still have yet to play this week: {default_str}.\n\n"
+                        f"Submit your {pick_word} now: \n\n{app_url}\n"
                     )
                     ui.clipboard.write(body_txt)
                     ui.notify(f"Copied {week_label} reminder body to clipboard!", type="positive", timeout=5000)
@@ -698,27 +771,52 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             @ui.refreshable
             def missing_picks_preview():
                 w_target = def_week_sel.value
-                user_name_map = {str(u["id"]): f"{u.get('username') or 'Unknown'} ({u.get('first_name') or ''} {u.get('last_name') or ''})".strip() for u in cache["users"]}
+                user_name_map = {
+                    str(u["id"]): f"{u.get('username') or 'Unknown'} ({u.get('first_name') or ''} {u.get('last_name') or ''})".strip()
+                    for u in cache["users"]
+                }
                 active_regs = [r for r in cache["regs"] if r.get("is_enrolled") and r.get("bracket_status") != "Eliminated"]
                 wk_matches = [m for m in cache["sched"] if m["week"] == w_target]
-                req_count = 1 if w_target <= 14 else (2 if w_target <= 18 else max(1, len(wk_matches)))
-                active_default = (team_sel.value or "SEA").strip().upper()
+                req_count = get_required_picks(w_target, len(wk_matches))
+                active_defaults = active_defaults_holder["teams"]
+
                 def get_pool_missing(pool_name: str):
                     missing_list = []
                     for r in [x for x in active_regs if x.get("game_type") == pool_name]:
                         uid = str(r["user_id"])
                         u_picks = [p for p in cache["picks"] if str(p["user_id"]) == uid and p["game_type"] == pool_name]
-                        missing_slots = req_count - sum(1 for p in u_picks if p["week"] == w_target)
+                        u_wk_picks = [p for p in u_picks if p["week"] == w_target]
+                        missing_slots = req_count - len(u_wk_picks)
                         if missing_slots <= 0:
                             continue
+
+                        already_wk = {
+                            (p.get("team_picked") or "").replace("_SO", "").upper().strip()
+                            for p in u_wk_picks
+                        }
                         bye_used = any((p.get("team_picked") or "").upper().strip() == "BYE" for p in u_picks)
-                        if not bye_used and missing_slots == 1:
-                            outcome, is_bye = "BYE Available", True
-                        elif not bye_used and missing_slots > 1:
-                            outcome, is_bye = f"1 BYE + {missing_slots - 1} Default ({active_default})", True
-                        else:
-                            outcome, is_bye = f"{f'{missing_slots}x ' if missing_slots > 1 else ''}Default ({active_default})", False
-                        missing_list.append({"name": user_name_map.get(uid, uid), "outcome": outcome, "is_bye": is_bye})
+
+                        planned = []
+                        used_bye_in_preview = False
+                        for _ in range(missing_slots):
+                            if not bye_used:
+                                planned.append("BYE")
+                                already_wk.add("BYE")
+                                bye_used = True
+                                used_bye_in_preview = True
+                                continue
+                            nxt = next((t for t in active_defaults if t not in already_wk), None)
+                            if nxt:
+                                planned.append(f"Default ({nxt})")
+                                already_wk.add(nxt)
+                            else:
+                                planned.append("NO_PICK")
+
+                        missing_list.append({
+                            "name": user_name_map.get(uid, uid),
+                            "outcome": " + ".join(planned),
+                            "is_bye": used_bye_in_preview,
+                        })
                     return sorted(missing_list, key=lambda x: x["name"].lower())
 
                 main_missing, sc_missing = get_pool_missing("Main"), get_pool_missing("2nd_Chance")
