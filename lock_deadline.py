@@ -80,9 +80,21 @@ def run_deadline_lock_job():
         "id, user_id, game_type, week, team_picked, pick_state"
     ).execute().data or []
 
+    from background_cron_reminders import resolve_week_default_teams
+
     matches = supabase.table("nfl_schedule").select("id").eq("week", current_week).execute().data or []
     required_count = get_required_picks(current_week, len(matches))
-    default_team = get_or_carryover_default_team(supabase, current_week)
+    default_teams, _ = resolve_week_default_teams(supabase, current_week, required_count)
+    for idx_sl, tm in enumerate(default_teams, start=1):
+        supabase.table("default_picks").upsert(
+            {
+                "week": current_week,
+                "slot": idx_sl,
+                "team": tm,
+                "created_at": now_iso,
+            },
+            on_conflict="week,slot",
+        ).execute()
 
     auto_byes, auto_defaults, no_picks = 0, 0, 0
 
@@ -97,10 +109,13 @@ def run_deadline_lock_job():
         if missing_slots <= 0:
             continue
 
+        already_picked_wk = {
+            (p.get("team_picked") or "").replace("_SO", "").upper().strip()
+            for p in current_week_picks
+        }
         bye_already_used = any((p.get("team_picked") or "").upper().strip() == "BYE" for p in user_pool_picks)
 
         for _ in range(missing_slots):
-            # Priority 1: Award unused Season BYE (1 per pool)
             if not bye_already_used:
                 new_row = {
                     "user_id": uid,
@@ -116,17 +131,18 @@ def run_deadline_lock_job():
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
+                already_picked_wk.add("BYE")
                 bye_already_used = True
                 auto_byes += 1
                 continue
 
-            # Priority 2: Assign the Commissioner's configured default team for the week
-            if default_team:
+            next_default = next((t for t in default_teams if t not in already_picked_wk), None)
+            if next_default:
                 new_row = {
                     "user_id": uid,
                     "game_type": gtype,
                     "week": current_week,
-                    "team_picked": default_team,
+                    "team_picked": next_default,
                     "pick_state": "Finalized",
                     "submitted_by": cron_actor,
                     "submitted_at": now_iso,
@@ -136,6 +152,7 @@ def run_deadline_lock_job():
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
                 all_picks.append(new_row)
+                already_picked_wk.add(next_default)
                 auto_defaults += 1
             else:
                 new_row = {
