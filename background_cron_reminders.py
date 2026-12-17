@@ -87,17 +87,51 @@ def send_ntfy_push(topic: str, title: str, message: str, click_url: str = ""):
     with urllib.request.urlopen(req, timeout=15) as resp:
         resp.read()
 
+def resolve_week_default_teams(supabase: Client, target_week: int, required_count: int) -> tuple[list[str], bool]:
+    """Returns (ordered default teams up to required_count, all_slots_explicitly_saved)."""
+    rows = (
+        supabase.table("default_picks")
+        .select("week, slot, team")
+        .order("week", desc=False)
+        .order("slot", desc=False)
+        .execute()
+        .data or []
+    )
+    by_week: dict[int, dict[int, str]] = {}
+    for r in rows:
+        tm = (r.get("team") or "").upper().strip()
+        if not tm:
+            continue
+        wk = int(r["week"])
+        sl = int(r.get("slot") or 1)
+        by_week.setdefault(wk, {})[sl] = tm
+
+    cur_slots = by_week.get(target_week, {})
+    prior_weeks = [w for w in sorted(by_week.keys(), reverse=True) if w < target_week]
+
+    teams: list[str] = []
+    all_saved = True
+    for sl in range(1, required_count + 1):
+        if sl in cur_slots:
+            teams.append(cur_slots[sl])
+            continue
+        all_saved = False
+        inherited = None
+        for pw in prior_weeks:
+            cand = by_week[pw].get(sl) or by_week[pw].get(1)
+            if cand and cand not in teams:
+                inherited = cand
+                break
+        if inherited:
+            teams.append(inherited)
+    return teams, all_saved
+
 def resolve_week_default_info(supabase: Client, current_week: int) -> tuple[str, bool]:
-    """Returns (active_team, is_explicitly_saved_for_current_week)."""
-    rows = supabase.table("default_picks").select("week, team").order("week", desc=False).execute().data or []
-    def_map = {int(r["week"]): r["team"].upper().strip() for r in rows if r.get("team")}
-    if current_week in def_map:
-        return def_map[current_week], True
-    prior = [w for w in sorted(def_map.keys(), reverse=True) if w < current_week]
-    first_prior = next(iter(prior), None)
-    if first_prior is not None:
-        return def_map[first_prior], False
-    return "NONE SET", False
+    """Returns comma-joined active default teams and whether all required slots are saved."""
+    matches = supabase.table("nfl_schedule").select("id").eq("week", current_week).execute().data or []
+    req_cnt = get_required_picks(current_week, len(matches))
+    teams, all_saved = resolve_week_default_teams(supabase, current_week, req_cnt)
+    return (", ".join(teams) if teams else "NONE SET"), all_saved
 
 def main():
     supabase_url = os.environ["SUPABASE_URL"]
