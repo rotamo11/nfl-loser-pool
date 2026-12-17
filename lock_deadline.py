@@ -19,28 +19,6 @@ def get_required_picks(week: int, matches_count: int) -> int:
         return 2
     return max(1, matches_count)
 
-def get_or_carryover_default_team(supabase: Client, current_week: int) -> str | None:
-    """Fetches current_week's default team, or carries over & saves the previous week's default."""
-    rows = supabase.table("default_picks").select("week, team").order("week", desc=False).execute().data or []
-    def_map = {int(r["week"]): r["team"].upper().strip() for r in rows if r.get("team")}
-
-    if current_week in def_map:
-        return def_map[current_week]
-
-    prior_weeks = [w for w in sorted(def_map.keys(), reverse=True) if w < current_week]
-    first_prior = next(iter(prior_weeks), None)
-    if first_prior is not None:
-        inherited_team = def_map[first_prior]
-        supabase.table("default_picks").upsert({
-            "week": current_week,
-            "team": inherited_team,
-            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()
-        }).execute()
-        print(f"Carried over prior default team '{inherited_team}' and saved for Week {current_week}.")
-        return inherited_team
-
-    return None
-
 def run_deadline_lock_job():
     supabase_url = os.environ["SUPABASE_URL"]
     supabase_key = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ["SUPABASE_KEY"]
@@ -187,9 +165,10 @@ def run_deadline_lock_job():
         if new_status != r.get("bracket_status"):
             supabase.table("tournament_registrations").update({"bracket_status": new_status}).eq("id", r["id"]).execute()
 
+    defaults_label = ", ".join(default_teams) if default_teams else "None"
     print(
         f"Week {current_week} lock complete: {len(confirmed_picks)} confirmed->finalized, "
-        f"{auto_byes} auto-BYEs, {auto_defaults} default picks ({default_team}), {no_picks} NO_PICK losses."
+        f"{auto_byes} auto-BYEs, {auto_defaults} default picks ({defaults_label}), {no_picks} NO_PICK losses."
     )
 
 if __name__ == "__main__":
