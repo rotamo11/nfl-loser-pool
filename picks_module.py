@@ -4,6 +4,7 @@ import datetime
 from zoneinfo import ZoneInfo
 from nicegui import ui, app, run
 from enrollment_helper import get_open_registration_pools, notify_admins_of_join_request
+from tiebreaker_helper import is_actively_picking
 
 ET_ZONE = ZoneInfo("America/New_York")
 SEASON_START_WEDNESDAY = datetime.datetime(2026, 9, 9, 0, 0, 0, tzinfo=ET_ZONE)
@@ -106,7 +107,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
 
     active_reg = next((r for r in pool_regs if str(r["user_id"]) == user_id), None)
     current_status = active_reg.get("bracket_status", "Not Enrolled") if active_reg else "Not Enrolled"
-    active_total = sum(1 for r in pool_regs if r.get("bracket_status") != "Eliminated")
+    active_total = sum(1 for r in pool_regs if is_actively_picking(r.get("bracket_status")))
 
     pool_label = "2nd Chance" if pool_slug == "2nd_Chance" else "Main"
 
