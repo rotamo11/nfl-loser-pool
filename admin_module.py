@@ -132,8 +132,8 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
     for p in confirmed_picks:
         supabase.table("user_picks").update({
             "pick_state": "Finalized",
-            "updated_by": dl_actor,
-            "updated_at": now_iso,
+            "modified_by": dl_actor,
+            "modified": now_iso,
         }).eq("id", p["id"]).execute()
 
     regs = (
@@ -183,7 +183,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
                     "user_id": uid, "game_type": gtype, "week": target_week,
                     "team_picked": "BYE", "pick_state": "Finalized",
                     "submitted_by": dl_actor, "submitted_at": now_iso,
-                    "updated_by": dl_actor, "updated_at": now_iso,
+                    "modified_by": dl_actor, "modified": now_iso,
                 }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
@@ -199,7 +199,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
                     "user_id": uid, "game_type": gtype, "week": target_week,
                     "team_picked": next_default, "pick_state": "Finalized",
                     "submitted_by": dl_actor, "submitted_at": now_iso,
-                    "updated_by": dl_actor, "updated_at": now_iso,
+                    "modified_by": dl_actor, "modified": now_iso,
                 }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
@@ -211,7 +211,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
                     "user_id": uid, "game_type": gtype, "week": target_week,
                     "team_picked": "NO_PICK", "pick_state": "Incorrect",
                     "submitted_by": dl_actor, "submitted_at": now_iso,
-                    "updated_by": dl_actor, "updated_at": now_iso,
+                    "modified_by": dl_actor, "modified": now_iso,
                 }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
@@ -542,8 +542,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 supabase.table("user_picks").update({
                                     "pick_state": "Incorrect",
                                     "team_picked": base_t,
-                                    "updated_by": res_actor,
-                                    "updated_at": now_iso,
+                                    "modified_by": res_actor,
+                                    "modified": now_iso,
                                 }).eq("id", pid).execute()
                             elif cur_state != "Incorrect":
                                 incorrect_ids.append(pid)
@@ -551,34 +551,34 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     if correct_ids:
                         supabase.table("user_picks").update({
                             "pick_state": "Correct",
-                            "updated_by": res_actor,
-                            "updated_at": now_iso,
+                            "modified_by": res_actor,
+                            "modified": now_iso,
                         }).in_("id", correct_ids).execute()
                     if incorrect_ids:
                         supabase.table("user_picks").update({
                             "pick_state": "Incorrect",
-                            "updated_by": res_actor,
-                            "updated_at": now_iso,
+                            "modified_by": res_actor,
+                            "modified": now_iso,
                         }).in_("id", incorrect_ids).execute()
                     if finalized_ids:
                         supabase.table("user_picks").update({
                             "pick_state": "Finalized",
-                            "updated_by": res_actor,
-                            "updated_at": now_iso,
+                            "modified_by": res_actor,
+                            "modified": now_iso,
                         }).in_("id", finalized_ids).execute()
                     for pid, final_t in so_updates:
                         supabase.table("user_picks").update({
                             "pick_state": "Correct",
                             "team_picked": final_t,
-                            "updated_by": res_actor,
-                            "updated_at": now_iso,
+                            "modified_by": res_actor,
+                            "modified": now_iso,
                         }).eq("id", pid).execute()
                     for pid, base_t in strip_so_updates:
                         supabase.table("user_picks").update({
                             "pick_state": "Finalized",
                             "team_picked": base_t,
-                            "updated_by": res_actor,
-                            "updated_at": now_iso,
+                            "modified_by": res_actor,
+                            "modified": now_iso,
                         }).eq("id", pid).execute()
 
                     all_regs = supabase.table("tournament_registrations").select("*").eq("is_enrolled", True).execute().data or []
@@ -976,8 +976,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                         "pick_state": st,
                                         "submitted_by": csv_actor,
                                         "submitted_at": now_iso,
-                                        "updated_by": csv_actor,
-                                        "updated_at": now_iso,
+                                        "modified_by": csv_actor,
+                                        "modified": now_iso,
                                     })
                                 if ins:
                                     supabase.table("user_picks").insert(ins).execute()
@@ -1244,11 +1244,13 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                             try:
                                 o_et = datetime.datetime.strptime(o_box.value.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=ET_ZONE)
                                 c_et = datetime.datetime.strptime(c_box.value.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=ET_ZONE)
+                                admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
+                                adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
                                 supabase.table("registration_windows").upsert({
                                     "game_type": gt,
                                     "opens_at": o_et.astimezone(datetime.timezone.utc).isoformat(),
                                     "closes_at": c_et.astimezone(datetime.timezone.utc).isoformat(),
-                                    "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                    "modified_by": f"{adm_email} (Admin)",
                                 }).execute()
                                 ui.notify(f"Saved {gt.replace('_', ' ')} registration window!", type="positive")
                                 if "roster" in refresh_hooks:
