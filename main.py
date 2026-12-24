@@ -36,13 +36,58 @@ def claim_cron_slot(job_key: str) -> bool:
     except Exception:
         return False
 
+def auto_finalize_started_games():
+    """Upgrades Confirmed picks to Finalized once their specific game has kicked off."""
+    now_et = datetime.datetime.now(ET_ZONE)
+    current_week = background_cron_reminders.get_current_nfl_week()
+
+    # Skip if Sunday Noon ET deadline has already passed (handled by Sunday Noon lock)
+    matches = supabase.table("nfl_schedule").select("away_team, home_team, kickoff_time").eq("week", current_week).execute().data or []
+    started_teams = set()
+    for m in matches:
+        ko_raw = m.get("kickoff_time")
+        if not ko_raw:
+            continue
+        dt_et = datetime.datetime.fromisoformat(str(ko_raw).strip().replace(" ", "T")[:19]).replace(tzinfo=ET_ZONE)
+        if now_et >= dt_et:
+            if m.get("away_team"):
+                started_teams.add(m["away_team"].upper().strip())
+            if m.get("home_team"):
+                started_teams.add(m["home_team"].upper().strip())
+
+    if not started_teams:
+        return
+
+    conf_rows = (
+        supabase.table("user_picks")
+        .select("id, team_picked")
+        .eq("week", current_week)
+        .eq("pick_state", "Confirmed")
+        .execute()
+        .data or []
+    )
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    for p in conf_rows:
+        base_t = (p.get("team_picked") or "").replace("_SO", "").upper().strip()
+        if base_t in started_teams:
+            supabase.table("user_picks").update({
+                "pick_state": "Finalized",
+                "updated_by": "System (Kickoff Lock)",
+                "updated_at": now_iso,
+            }).eq("id", p["id"]).execute()
+
 async def railway_scheduler_loop():
     """Checks every 15 seconds for Thu 12:00 PM ET, Sun 9:00 AM ET, and Sun 12:00 PM ET."""
+    tick = 0
     while True:
         try:
             now_et = datetime.datetime.now(ET_ZONE)
             date_tag = now_et.strftime("%Y-%m-%d")
-
+            
+            if tick % 4 == 0:
+                await run.io_bound(auto_finalize_started_games)
+            tick += 1
+            
             # 1. Thursday 12:00 PM ET -> Missing Pick & Default Team Reminders
             if now_et.weekday() == 3 and now_et.hour == 12 and now_et.minute < 5:
                 if await run.io_bound(claim_cron_slot, f"reminders_thu_{date_tag}"):
@@ -152,8 +197,8 @@ def get_pending_join_count() -> int:
     except Exception:
         return 0
 
-def get_preferred_pool_for_user(uid: str) -> str:
-    """Returns '2nd_Chance' if user is eliminated in Main and active in 2nd Chance; otherwise 'Main'."""
+def get_login_landing_defaults(uid: str) -> tuple[str, str]:
+    """Returns (preferred_pool, preferred_route) based on active/eliminated pool status."""
     try:
         regs = (
             supabase.table("tournament_registrations")
@@ -162,18 +207,22 @@ def get_preferred_pool_for_user(uid: str) -> str:
             .execute()
             .data or []
         )
-        by_pool = {r["game_type"]: r for r in regs}
+        enrolled = [r for r in regs if r.get("is_enrolled")]
+        by_pool = {r["game_type"]: r for r in enrolled}
         main_reg = by_pool.get("Main")
         sc_reg = by_pool.get("2nd_Chance")
 
-        main_eliminated = bool(main_reg and main_reg.get("bracket_status") == "Eliminated")
-        sc_active = bool(sc_reg and sc_reg.get("is_enrolled") and sc_reg.get("bracket_status") != "Eliminated")
+        main_elim = bool(main_reg and main_reg.get("bracket_status") == "Eliminated")
+        sc_active = bool(sc_reg and sc_reg.get("bracket_status") != "Eliminated")
 
-        if main_eliminated and sc_active:
-            return "2nd_Chance"
+        if main_elim and sc_active:
+            return "2nd_Chance", "/"
+
+        if enrolled and all(r.get("bracket_status") == "Eliminated" for r in enrolled):
+            return "Main", "/standings"
     except Exception:
         pass
-    return "Main"
+    return "Main", "/"
 
 def render_login_box():
     ui.label("Player Login").classes("text-2xl font-bold mb-2")
@@ -200,9 +249,15 @@ def render_login_box():
                     app.storage.user["is_admin_cached_at"] = time.time()
                     app.storage.user["first_login_complete"] = bool(first_row.get("first_login_complete", False))
 
-                app.storage.user["pool"] = get_preferred_pool_for_user(str(res.user.id))
+                pref_pool, pref_route = get_login_landing_defaults(str(res.user.id))
+                app.storage.user["pool"] = pref_pool
+                app.storage.user["pool_initialized_for"] = str(res.user.id)
+                app.storage.user["active_route"] = pref_route
                 ui.notify("Logged in! Session saved for 7 days.", type="positive")
-                ui.navigate.reload()
+                if pref_route != "/":
+                    ui.run_javascript(f"window.location.href = {pref_route!r}")
+                else:
+                    ui.navigate.reload()
         except Exception as e:
             ui.notify(f"Login Error: {str(e)}", type="negative", timeout=8000)
 
@@ -382,8 +437,12 @@ def spa_shell(subpath: str = ""):
     if user:
         active_uid = str(user.id)
         if app.storage.user.get("pool_initialized_for") != active_uid:
-            app.storage.user["pool"] = get_preferred_pool_for_user(active_uid)
+            pref_pool, pref_route = get_login_landing_defaults(active_uid)
+            app.storage.user["pool"] = pref_pool
             app.storage.user["pool_initialized_for"] = active_uid
+            if app.storage.user.get("active_route", "/") == "/" and pref_route != "/":
+                app.storage.user["active_route"] = pref_route
+                ui.navigate.to(pref_route)
     elif app.storage.user.get("pool") not in ["Main", "2nd_Chance"]:
         app.storage.user["pool"] = "Main"
 
