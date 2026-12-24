@@ -44,15 +44,17 @@ def run_deadline_lock_job():
             "updated_at": now_iso,
         }).eq("id", p["id"]).execute()
 
+    from tiebreaker_helper import is_actively_picking
+
     # 2. Fetch active players, full pick history, schedule, and week default team
-    regs = (
+    raw_regs = (
         supabase.table("tournament_registrations")
         .select("id, user_id, game_type, is_enrolled, bracket_status")
         .eq("is_enrolled", True)
-        .neq("bracket_status", "Eliminated")
         .execute()
         .data or []
     )
+    regs = [r for r in raw_regs if is_actively_picking(r.get("bracket_status"))]
 
     all_picks = supabase.table("user_picks").select(
         "id, user_id, game_type, week, team_picked, pick_state"
@@ -149,21 +151,13 @@ def run_deadline_lock_job():
                 all_picks.append(new_row)
                 no_picks += 1
 
-    # 3. Recalculate bracket_status across BOTH pools based on total 'Incorrect' picks
-    for r in regs:
-        uid = str(r["user_id"])
-        gtype = r["game_type"]
-        losses = sum(
-            1 for p in all_picks
-            if str(p["user_id"]) == uid and p["game_type"] == gtype and p.get("pick_state") == "Incorrect"
-        )
-        if gtype == "2nd_Chance":
-            new_status = "Eliminated" if losses >= 1 else "Loser Bracket"
-        else:
-            new_status = "Loser Bracket" if losses == 0 else ("Winner Bracket" if losses == 1 else "Eliminated")
+    # 3. Recalculate bracket_status across BOTH pools (including Status Pending / Tiebreakers)
+    from tiebreaker_helper import recalculate_pool_brackets
+    from admin_module import purge_future_picks_for_eliminated
 
-        if new_status != r.get("bracket_status"):
-            supabase.table("tournament_registrations").update({"bracket_status": new_status}).eq("id", r["id"]).execute()
+    week_sched = supabase.table("nfl_schedule").select("*").eq("week", current_week).execute().data or []
+    recalculate_pool_brackets(supabase, "Main", current_week, raw_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
+    recalculate_pool_brackets(supabase, "2nd_Chance", current_week, raw_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
 
     defaults_label = ", ".join(default_teams) if default_teams else "None"
     print(
