@@ -514,53 +514,96 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     shutouts_set.add(res_val)
 
                     week_picks = supabase.table("user_picks").select("*").eq("week", week_num).execute().data or []
+                    correct_ids, incorrect_ids, finalized_ids = [], [], []
+                    so_updates, strip_so_updates = [], []
+
                     for p in week_picks:
                         raw_t = (p.get("team_picked") or "").upper().strip()
                         base_t = raw_t.replace("_SO", "")
                         cur_state = p.get("pick_state")
+                        pid = p["id"]
 
                         if base_t == "BYE":
-                            if cur_state in ["Finalized", "Correct", "Incorrect"]:
-                                supabase.table("user_picks").update({
-                                    "pick_state": "Correct",
-                                    "updated_by": res_actor,
-                                    "updated_at": now_iso,
-                                }).eq("id", p["id"]).execute()
+                            if cur_state in ["Finalized", "Correct", "Incorrect"] and cur_state != "Correct":
+                                correct_ids.append(pid)
                         elif base_t in pending_teams:
-                            if cur_state in ["Correct", "Incorrect"] or raw_t.endswith("_SO"):
+                            if raw_t.endswith("_SO"):
+                                strip_so_updates.append((pid, base_t))
+                            elif cur_state in ["Correct", "Incorrect"]:
+                                finalized_ids.append(pid)
+                        elif base_t in losers_set:
+                            final_t = f"{base_t}_SO" if base_t in shutouts_set else base_t
+                            if final_t != raw_t:
+                                so_updates.append((pid, final_t))
+                            elif cur_state != "Correct":
+                                correct_ids.append(pid)
+                        elif base_t in winners_set or base_t in ties_set:
+                            if raw_t.endswith("_SO"):
                                 supabase.table("user_picks").update({
-                                    "pick_state": "Finalized",
+                                    "pick_state": "Incorrect",
                                     "team_picked": base_t,
                                     "updated_by": res_actor,
                                     "updated_at": now_iso,
-                                }).eq("id", p["id"]).execute()
-                        elif base_t in losers_set:
-                            final_t = f"{base_t}_SO" if base_t in shutouts_set else base_t
-                            supabase.table("user_picks").update({
-                                "pick_state": "Correct",
-                                "team_picked": final_t,
-                                "updated_by": res_actor,
-                                "updated_at": now_iso,
-                            }).eq("id", p["id"]).execute()
-                        elif base_t in winners_set or base_t in ties_set:
-                            supabase.table("user_picks").update({
-                                "pick_state": "Incorrect",
-                                "team_picked": base_t,
-                                "updated_by": res_actor,
-                                "updated_at": now_iso,
-                            }).eq("id", p["id"]).execute()
+                                }).eq("id", pid).execute()
+                            elif cur_state != "Incorrect":
+                                incorrect_ids.append(pid)
+
+                    if correct_ids:
+                        supabase.table("user_picks").update({
+                            "pick_state": "Correct",
+                            "updated_by": res_actor,
+                            "updated_at": now_iso,
+                        }).in_("id", correct_ids).execute()
+                    if incorrect_ids:
+                        supabase.table("user_picks").update({
+                            "pick_state": "Incorrect",
+                            "updated_by": res_actor,
+                            "updated_at": now_iso,
+                        }).in_("id", incorrect_ids).execute()
+                    if finalized_ids:
+                        supabase.table("user_picks").update({
+                            "pick_state": "Finalized",
+                            "updated_by": res_actor,
+                            "updated_at": now_iso,
+                        }).in_("id", finalized_ids).execute()
+                    for pid, final_t in so_updates:
+                        supabase.table("user_picks").update({
+                            "pick_state": "Correct",
+                            "team_picked": final_t,
+                            "updated_by": res_actor,
+                            "updated_at": now_iso,
+                        }).eq("id", pid).execute()
+                    for pid, base_t in strip_so_updates:
+                        supabase.table("user_picks").update({
+                            "pick_state": "Finalized",
+                            "team_picked": base_t,
+                            "updated_by": res_actor,
+                            "updated_at": now_iso,
+                        }).eq("id", pid).execute()
 
                     all_regs = supabase.table("tournament_registrations").select("*").eq("is_enrolled", True).execute().data or []
-                    all_picks = supabase.table("user_picks").select("*").execute().data or []
+                    all_picks = supabase.table("user_picks").select("user_id, game_type, pick_state").execute().data or []
+                    losses_by_pair = {}
+                    for p in all_picks:
+                        if p.get("pick_state") == "Incorrect":
+                            key = (str(p["user_id"]), p["game_type"])
+                            losses_by_pair[key] = losses_by_pair.get(key, 0) + 1
+
+                    status_buckets = {"Loser Bracket": [], "Winner Bracket": [], "Eliminated": []}
                     for r in all_regs:
-                        uid, gtype = r["user_id"], r["game_type"]
-                        losses = sum(1 for p in all_picks if p["user_id"] == uid and p["game_type"] == gtype and p.get("pick_state") == "Incorrect")
+                        uid, gtype = str(r["user_id"]), r["game_type"]
+                        losses = losses_by_pair.get((uid, gtype), 0)
                         new_status = ("Eliminated" if losses >= 1 else "Loser Bracket") if gtype == "2nd_Chance" else (
                             "Loser Bracket" if losses == 0 else ("Winner Bracket" if losses == 1 else "Eliminated")
                         )
-                        supabase.table("tournament_registrations").update({"bracket_status": new_status}).eq("id", r["id"]).execute()
+                        if new_status != r.get("bracket_status"):
+                            status_buckets[new_status].append(r["id"])
                         if new_status == "Eliminated":
-                            purge_future_picks_for_eliminated(supabase, str(uid), gtype, week_num)
+                            purge_future_picks_for_eliminated(supabase, uid, gtype, week_num)
+
+                    for st_label, reg_ids in status_buckets.items():
+                        if reg_ids:
+                            supabase.table("tournament_registrations").update({"bracket_status": st_label}).in_("id", reg_ids).execute()
 
                     cache["sched"] = supabase.table("nfl_schedule").select("*").execute().data or []
                     cache["picks"] = supabase.table("user_picks").select("*").execute().data or []
@@ -875,6 +918,10 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 reader = csv.DictReader(io.StringIO(text))
                                 reader.fieldnames = [h.strip().lower() for h in (reader.fieldnames or [])]
                                 email_map = {u["email"].strip().lower(): str(u["id"]) for u in cache["users"] if u.get("email")}
+                                reg_status_map = {
+                                    (str(r["user_id"]), r["game_type"]): r
+                                    for r in cache["regs"]
+                                }
                                 games_per_wk = {}
                                 for s in cache["sched"]:
                                     games_per_wk[int(s["week"])] = games_per_wk.get(int(s["week"]), 0) + 1
@@ -901,6 +948,13 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
                                     if not uid:
                                         rejected.append(f"Row {row_idx} ({raw_em or 'no email'} - Wk {wk} {tm}): Email not found.")
+                                        continue
+                                    reg_row = reg_status_map.get((uid, gtype))
+                                    if not reg_row or not reg_row.get("is_enrolled"):
+                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Player is not enrolled in {gtype}.")
+                                        continue
+                                    if reg_row.get("bracket_status") == "Eliminated":
+                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Player is already Eliminated in {gtype}.")
                                         continue
                                     if (uid, gtype, wk, tm) in existing_keys:
                                         rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Duplicate pick already exists.")
