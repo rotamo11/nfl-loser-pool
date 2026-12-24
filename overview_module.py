@@ -285,7 +285,11 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 else:
                     week_col_widths[w] = "w-16 shrink-0"
 
-            scroll_marker = "active-bracket-scroll" if section_title.startswith(("Loser Bracket", "Winner Bracket", "Tiebreaker for")) else ""
+            scroll_marker = (
+                "active-bracket-scroll"
+                if section_title.startswith(("Loser Bracket", "Winner Bracket", "Tiebreaker for", "Eliminated This Week"))
+                else ""
+            )
             with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4 {scroll_marker}"):
                 with ui.column().classes("min-w-max gap-0"):
                     with ui.row().classes(f"items-center py-2 px-2 {header_bg} border-b {border_cls} text-xs font-extrabold no-wrap gap-1"):
