@@ -359,8 +359,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                         "pick_state": "Confirmed",
                                         "submitted_by": actor_label,
                                         "submitted_at": now_iso,
-                                        "updated_by": actor_label,
-                                        "updated_at": now_iso,
+                                        "modified_by": actor_label,
+                                        "modified": now_iso,
                                     }).execute()
                                     ui.notify(f"Pick Confirmed: {t}!", type="positive")
                                     matchup_board.refresh()
@@ -401,8 +401,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                                     "pick_state": "Finalized",
                                                     "submitted_by": actor_label,
                                                     "submitted_at": now_iso,
-                                                    "updated_by": actor_label,
-                                                    "updated_at": now_iso,
+                                                    "modified_by": actor_label,
+                                                    "modified": now_iso,
                                                 }).execute()
                                                 dialog.close()
                                                 ui.notify(f"{t} Finalized!", type="positive")
@@ -473,8 +473,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                             "pick_state": "Confirmed",
                             "submitted_by": actor_label,
                             "submitted_at": now_iso,
-                            "updated_by": actor_label,
-                            "updated_at": now_iso,
+                            "modified_by": actor_label,
+                            "modified": now_iso,
                         }).execute()
                         ui.notify("BYE Confirmed (Editable).", type="positive")
                         matchup_board.refresh()
@@ -511,8 +511,8 @@ async def render_picks_view(supabase, user, pool_slug: str):
                                         "pick_state": "Finalized",
                                         "submitted_by": actor_label,
                                         "submitted_at": now_iso,
-                                        "updated_by": actor_label,
-                                        "updated_at": now_iso,
+                                        "modified_by": actor_label,
+                                        "modified": now_iso,
                                     }).execute()
                                     dlg.close()
                                     ui.notify("BYE Finalized!", type="positive")
