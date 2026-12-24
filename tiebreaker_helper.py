@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+BRACKET_DISPLAY_ORDER = [
+    ("1st Place Winner", "amber-8"),
+    ("1st & 2nd Place Winner", "amber-8"),
+    ("1st, 2nd, & 3rd Place Winner", "amber-8"),
+    ("2nd Place Winner", "blue-grey-6"),
+    ("2nd & 3rd Place Winner", "blue-grey-6"),
+    ("3rd Place Winner", "brown-6"),
+    ("Loser Bracket", "positive"),
+    ("Winner Bracket", "warning"),
+    ("Tiebreaker for 1st & 2nd", "purple"),
+    ("Tiebreaker for 1st, 2nd, & 3rd", "purple"),
+    ("Tiebreaker for 2nd & 3rd", "purple"),
+    ("Tiebreaker for 3rd", "purple"),
+    ("Status Pending", "orange-8"),
+    ("Eliminated This Week", "deep-orange-9"),
+    ("Eliminated", "negative"),
+]
+
+ALL_BRACKET_STATUSES = [s for s, _ in BRACKET_DISPLAY_ORDER]
+
+TIEBREAKER_STATUSES = {
+    "Tiebreaker for 1st & 2nd",
+    "Tiebreaker for 1st, 2nd, & 3rd",
+    "Tiebreaker for 2nd & 3rd",
+    "Tiebreaker for 3rd",
+}
+
+ACTIVE_PICKING_STATUSES = {
+    "Loser Bracket",
+    "Winner Bracket",
+} | TIEBREAKER_STATUSES
+
+WINNER_SPOT_MAP = {
+    "1st Place Winner": {1},
+    "1st & 2nd Place Winner": {1, 2},
+    "1st, 2nd, & 3rd Place Winner": {1, 2, 3},
+    "2nd Place Winner": {2},
+    "2nd & 3rd Place Winner": {2, 3},
+    "3rd Place Winner": {3},
+}
+
+def is_actively_picking(bracket_status: str | None) -> bool:
+    return (bracket_status or "Loser Bracket") in ACTIVE_PICKING_STATUSES
+
+def _sb_points_sort_key(sb_guess: int | None, sb_actual: int | None) -> tuple[int, int]:
+    """Closest without going over wins; if all over (or no guess), closest wins."""
+    if sb_actual is None:
+        return (0, 0)
+    if sb_guess is None:
+        return (2, 999999)
+    if sb_guess <= sb_actual:
+        return (0, sb_actual - sb_guess)
+    return (1, sb_guess - sb_actual)
+
+def _assign_podium_spots(
+    candidates: list[dict],
+    spots: list[int],
+    is_super_bowl: bool,
+    sb_actual: int | None,
+    season_wrong: dict[str, int],
+    used_bye: dict[str, bool],
+    week_wrong: dict[str, int] | None = None,
+) -> dict[str, str]:
+    """Ranks candidates by tiebreakers and maps user_id -> final or tiebreaker bracket_status."""
+    if not candidates:
+        return {}
+    if not spots:
+        return {str(c["user_id"]): "Eliminated This Week" for c in candidates}
+
+    def rank_key(reg_row: dict):
+        uid = str(reg_row["user_id"])
+        w_err = week_wrong.get(uid, 0) if week_wrong is not None else 0
+        s_err = season_wrong.get(uid, 0)
+        b_used = 1 if used_bye.get(uid, False) else 0
+        sb_key = _sb_points_sort_key(reg_row.get("sb_total_points"), sb_actual) if is_super_bowl else (0, 0)
+        return (w_err, s_err, b_used, sb_key)
+
+    ordered = sorted(candidates, key=rank_key)
+    tiers: list[list[dict]] = []
+    for row in ordered:
+        if not tiers or rank_key(row) != rank_key(tiers[-1][0]):
+            tiers.append([row])
+        else:
+            tiers[-1].append(row)
+
+    assignments: dict[str, str] = {}
+    rem_spots = list(spots)
+
+    for tier in tiers:
+        if not rem_spots:
+            for row in tier:
+                assignments[str(row["user_id"])] = "Eliminated This Week"
+            continue
+
+        n = len(tier)
+        if n == 1:
+            top_spot = rem_spots.pop(0)
+            label = {1: "1st Place Winner", 2: "2nd Place Winner", 3: "3rd Place Winner"}[top_spot]
+            assignments[str(tier[0]["user_id"])] = label
+        else:
+            claimed = rem_spots[:n]
+            rem_spots = rem_spots[n:]
+            spot_set = set(claimed)
+            if is_super_bowl:
+                if spot_set == {1, 2, 3}:
+                    lbl = "1st, 2nd, & 3rd Place Winner"
+                elif spot_set == {1, 2}:
+                    lbl = "1st & 2nd Place Winner"
+                elif spot_set == {2, 3}:
+                    lbl = "2nd & 3rd Place Winner"
+                elif spot_set == {1}:
+                    lbl = "1st Place Winner"
+                elif spot_set == {2}:
+                    lbl = "2nd Place Winner"
+                else:
+                    lbl = "3rd Place Winner"
+            else:
+                if spot_set == {1, 2, 3}:
+                    lbl = "Tiebreaker for 1st, 2nd, & 3rd"
+                elif spot_set == {1, 2}:
+                    lbl = "Tiebreaker for 1st & 2nd"
+                elif spot_set == {2, 3}:
+                    lbl = "Tiebreaker for 2nd & 3rd"
+                elif spot_set == {1}:
+                    lbl = "Tiebreaker for 1st & 2nd"
+                elif spot_set == {2}:
+                    lbl = "Tiebreaker for 2nd & 3rd"
+                else:
+                    lbl = "Tiebreaker for 3rd"
+
+            for row in tier:
+                assignments[str(row["user_id"])] = lbl
+
+    return assignments
+
+def recalculate_pool_brackets(
+    supabase,
+    pool_slug: str,
+    week_num: int,
+    all_regs: list[dict],
+    all_picks: list[dict],
+    week_matches: list[dict],
+    purge_fn,
+):
+    """Evaluates eliminations, Status Pending, Tiebreakers, and Winners for one pool."""
+    pool_regs = [r for r in all_regs if r.get("is_enrolled") and r.get("game_type") == pool_slug]
+    pool_picks = [p for p in all_picks if p.get("game_type") == pool_slug]
+    loss_limit = 1 if pool_slug == "2nd_Chance" else 2
+
+    all_games_scored = bool(week_matches) and all(bool(m.get("winner")) for m in week_matches)
+    is_super_bowl = (week_num == 22)
+    sb_actual = next((m.get("sb_actual_points") for m in week_matches if m.get("sb_actual_points") is not None), None)
+
+    season_wrong: dict[str, int] = {}
+    week_wrong: dict[str, int] = {}
+    used_bye: dict[str, bool] = {}
+
+    for p in pool_picks:
+        uid = str(p["user_id"])
+        if p.get("pick_state") == "Incorrect":
+            season_wrong[uid] = season_wrong.get(uid, 0) + 1
+            if int(p.get("week") or 0) == week_num:
+                week_wrong[uid] = week_wrong.get(uid, 0) + 1
+        if (p.get("team_picked") or "").upper().strip() == "BYE":
+            used_bye[uid] = True
+
+    updates_by_id: dict[int, str] = {}
+
+    # 1. Roll prior 'Eliminated This Week' into 'Eliminated' once all games of current week are scored
+    if all_games_scored:
+        for r in pool_regs:
+            if r.get("bracket_status") == "Eliminated This Week":
+                updates_by_id[r["id"]] = "Eliminated"
+
+    # 2. Evaluate main/winner bracket players against loss threshold
+    for r in pool_regs:
+        cur_st = updates_by_id.get(r["id"], r.get("bracket_status") or "Loser Bracket")
+        if cur_st not in ("Loser Bracket", "Winner Bracket", "Status Pending"):
+            continue
+        uid = str(r["user_id"])
+        losses = season_wrong.get(uid, 0)
+        if losses >= loss_limit:
+            updates_by_id[r["id"]] = "Status Pending"
+        elif pool_slug == "Main":
+            updates_by_id[r["id"]] = "Loser Bracket" if losses == 0 else "Winner Bracket"
+        else:
+            updates_by_id[r["id"]] = "Loser Bracket"
+
+    # 3. Once all games in the week are scored, resolve Tiebreakers & Status Pending
+    if all_games_scored:
+        # First resolve any active Head-to-Head Tiebreaker groups
+        tb_spot_map = {
+            "Tiebreaker for 1st & 2nd": [1, 2],
+            "Tiebreaker for 1st, 2nd, & 3rd": [1, 2, 3],
+            "Tiebreaker for 2nd & 3rd": [2, 3],
+            "Tiebreaker for 3rd": [3],
+        }
+        for tb_label, tb_spots in tb_spot_map.items():
+            tb_group = [
+                r for r in pool_regs
+                if updates_by_id.get(r["id"], r.get("bracket_status")) == tb_label
+            ]
+            if tb_group:
+                res_map = _assign_podium_spots(
+                    tb_group, tb_spots, is_super_bowl, sb_actual, season_wrong, used_bye, week_wrong=week_wrong
+                )
+                for r in tb_group:
+                    updates_by_id[r["id"]] = res_map[str(r["user_id"])]
+
+        # Determine already claimed podium spots and remaining surviving players
+        claimed_spots: set[int] = set()
+        surviving: list[dict] = []
+        pending_list: list[dict] = []
+
+        for r in pool_regs:
+            st = updates_by_id.get(r["id"], r.get("bracket_status") or "Loser Bracket")
+            if st in WINNER_SPOT_MAP:
+                claimed_spots.update(WINNER_SPOT_MAP[st])
+            elif st in ("Loser Bracket", "Winner Bracket"):
+                surviving.append(r)
+            elif st == "Status Pending":
+                pending_list.append(r)
+
+        open_spots = [s for s in (1, 2, 3) if s not in claimed_spots]
+
+        # If 1 sole survivor remains and Spot 1 is open, crown 1st Place Winner!
+        if len(surviving) == 1 and open_spots and open_spots[0] == 1:
+            sole_survivor = surviving.pop(0)
+            updates_by_id[sole_survivor["id"]] = "1st Place Winner"
+            open_spots.pop(0)
+
+        # If surviving players >= remaining open podium spots, all Status Pending are simply Eliminated This Week
+        if len(surviving) >= len(open_spots):
+            for r in pending_list:
+                updates_by_id[r["id"]] = "Eliminated This Week"
+        else:
+            # Spots remaining for pending_list are the open spots after surviving players
+            spots_for_pending = open_spots[len(surviving):]
+            res_map = _assign_podium_spots(
+                pending_list, spots_for_pending, is_super_bowl, sb_actual, season_wrong, used_bye
+            )
+            for r in pending_list:
+                updates_by_id[r["id"]] = res_map[str(r["user_id"])]
+
+    # 4. Persist status updates and purge future picks for non-active players
+    for r in pool_regs:
+        new_st = updates_by_id.get(r["id"])
+        if new_st and new_st != r.get("bracket_status"):
+            supabase.table("tournament_registrations").update({"bracket_status": new_st}).eq("id", r["id"]).execute()
+            r["bracket_status"] = new_st
+        final_st = r.get("bracket_status") or "Loser Bracket"
+        if not is_actively_picking(final_st):
+            purge_fn(supabase, str(r["user_id"]), pool_slug, week_num)
