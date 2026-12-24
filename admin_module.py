@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from nicegui import ui, app, run
 from picks_module import get_current_nfl_week, get_week_label, get_logo_url
 from enrollment_helper import ET_ZONE, get_open_registration_pools
+from tiebreaker_helper import ALL_BRACKET_STATUSES, is_actively_picking, recalculate_pool_brackets
 from background_cron_reminders import (
     send_smtp_email,
     send_ntfy_push,
@@ -483,8 +484,18 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     opt_buttons[opt_val] = opt_box
                                     opt_box.on("click", make_selector(opt_val, opt_buttons, state_holder))
 
-                            chk = ui.checkbox("🎯 SO", value=db_so).props("dense").classes("text-xs font-bold shrink-0")
-                            controls[mid] = {"away": away, "home": home, "state": state_holder, "chk": chk}
+                            with ui.row().classes("items-center gap-2 shrink-0"):
+                                chk = ui.checkbox("🎯 SO", value=db_so).props("dense").classes("text-xs font-bold")
+                                sb_inp = None
+                                if w_num == 22:
+                                    sb_inp = ui.number(
+                                        "SB Total Pts",
+                                        value=m.get("sb_actual_points"),
+                                        min=0,
+                                        max=200,
+                                        precision=0,
+                                    ).props("dense outlined").classes("w-28 text-xs")
+                            controls[mid] = {"away": away, "home": home, "state": state_holder, "chk": chk, "sb_inp": sb_inp}
 
                 def run_db_scoring_batch(week_num, snapshot, admin_name="Admin"):
                     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -492,17 +503,19 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     losers_set, winners_set, shutouts_set, ties_set, pending_teams = set(), set(), set(), set(), set()
 
                     for mid, item in snapshot.items():
-                        res_val, so_val = item["res_val"], item["so_val"]
+                        res_val, so_val, sb_val = item["res_val"], item["so_val"], item.get("sb_pts")
                         if res_val == "PENDING":
                             supabase.table("nfl_schedule").update({
                                 "winner": None,
                                 "is_shutout": False,
+                                "sb_actual_points": sb_val,
                             }).eq("id", mid).execute()
                             pending_teams.update([item["away"], item["home"]])
                         else:
                             supabase.table("nfl_schedule").update({
                                 "winner": res_val,
                                 "is_shutout": so_val,
+                                "sb_actual_points": sb_val,
                             }).eq("id", mid).execute()
                             if res_val == "TIE":
                                 ties_set.update([item["away"], item["home"]])
@@ -582,28 +595,11 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                         }).eq("id", pid).execute()
 
                     all_regs = supabase.table("tournament_registrations").select("*").eq("is_enrolled", True).execute().data or []
-                    all_picks = supabase.table("user_picks").select("user_id, game_type, pick_state").execute().data or []
-                    losses_by_pair = {}
-                    for p in all_picks:
-                        if p.get("pick_state") == "Incorrect":
-                            key = (str(p["user_id"]), p["game_type"])
-                            losses_by_pair[key] = losses_by_pair.get(key, 0) + 1
+                    all_picks = supabase.table("user_picks").select("*").execute().data or []
+                    week_sched = supabase.table("nfl_schedule").select("*").eq("week", week_num).execute().data or []
 
-                    status_buckets = {"Loser Bracket": [], "Winner Bracket": [], "Eliminated": []}
-                    for r in all_regs:
-                        uid, gtype = str(r["user_id"]), r["game_type"]
-                        losses = losses_by_pair.get((uid, gtype), 0)
-                        new_status = ("Eliminated" if losses >= 1 else "Loser Bracket") if gtype == "2nd_Chance" else (
-                            "Loser Bracket" if losses == 0 else ("Winner Bracket" if losses == 1 else "Eliminated")
-                        )
-                        if new_status != r.get("bracket_status"):
-                            status_buckets[new_status].append(r["id"])
-                        if new_status == "Eliminated":
-                            purge_future_picks_for_eliminated(supabase, uid, gtype, week_num)
-
-                    for st_label, reg_ids in status_buckets.items():
-                        if reg_ids:
-                            supabase.table("tournament_registrations").update({"bracket_status": st_label}).in_("id", reg_ids).execute()
+                    recalculate_pool_brackets(supabase, "Main", week_num, all_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
+                    recalculate_pool_brackets(supabase, "2nd_Chance", week_num, all_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
 
                     cache["sched"] = supabase.table("nfl_schedule").select("*").execute().data or []
                     cache["picks"] = supabase.table("user_picks").select("*").execute().data or []
@@ -615,7 +611,16 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     try:
                         admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
                         adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
-                        snapshot = {mid: {"away": it["away"], "home": it["home"], "res_val": it["state"]["value"], "so_val": it["chk"].value} for mid, it in controls.items()}
+                        snapshot = {
+                            mid: {
+                                "away": it["away"],
+                                "home": it["home"],
+                                "res_val": it["state"]["value"],
+                                "so_val": it["chk"].value,
+                                "sb_pts": int(it["sb_inp"].value) if (it.get("sb_inp") and it["sb_inp"].value is not None) else None,
+                            }
+                            for mid, it in controls.items()
+                        }
                         await run.io_bound(run_db_scoring_batch, w_num, snapshot, adm_email)
                         notif.message, notif.spinner, notif.type, notif.timeout = f"Week {w_num} scored & brackets updated!", False, "positive", 4.0
                         results_panel.refresh()
@@ -764,7 +769,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
                 def get_missing_email_list() -> list[str]:
                     w_target = def_week_sel.value
-                    active_regs = [r for r in cache["regs"] if r.get("is_enrolled") and r.get("bracket_status") != "Eliminated"]
+                    active_regs = [r for r in cache["regs"] if r.get("is_enrolled") and is_actively_picking(r.get("bracket_status"))]
                     wk_matches = [m for m in cache["sched"] if m["week"] == w_target]
                     req_count = 1 if w_target <= 14 else (2 if w_target <= 18 else max(1, len(wk_matches)))
                     user_email_map = {str(u["id"]): (u.get("email") or "").strip().lower() for u in cache["users"] if u.get("email")}
@@ -818,7 +823,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     str(u["id"]): f"{u.get('username') or 'Unknown'} ({u.get('first_name') or ''} {u.get('last_name') or ''})".strip()
                     for u in cache["users"]
                 }
-                active_regs = [r for r in cache["regs"] if r.get("is_enrolled") and r.get("bracket_status") != "Eliminated"]
+                active_regs = [r for r in cache["regs"] if r.get("is_enrolled") and is_actively_picking(r.get("bracket_status"))]
                 wk_matches = [m for m in cache["sched"] if m["week"] == w_target]
                 req_count = get_required_picks(w_target, len(wk_matches))
                 active_defaults = active_defaults_holder["teams"]
@@ -1267,16 +1272,16 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 pool_filter = ui.select(["Main", "2nd_Chance"], value="Main", label="Pool").classes("w-36")
                 enroll_filter = ui.select(["All", "Enrolled", "Not Enrolled"], value="All", label="Enrollment").classes("w-36")
                 paid_filter = ui.select(["All", "Paid", "Not Paid"], value="All", label="Payment").classes("w-36")
-                bracket_filter = ui.select(["All", "Loser Bracket", "Winner Bracket", "Eliminated"], value="All", label="Bracket Status").classes("w-44")
+                bracket_filter = ui.select(["All"] + ALL_BRACKET_STATUSES, value="All", label="Bracket Status").classes("w-52")
                 search_input = ui.input(label="Search Name / Username / Email / ID / Notes", placeholder="Type to filter...").props("clearable").classes("flex-1 min-w-[200px]")
 
             def on_pool_change():
                 if pool_filter.value == "2nd_Chance":
-                    bracket_filter.options = ["All", "Loser Bracket", "Eliminated"]
+                    bracket_filter.options = ["All"] + [s for s in ALL_BRACKET_STATUSES if s != "Winner Bracket"]
                     if bracket_filter.value == "Winner Bracket":
                         bracket_filter.value = "All"
                 else:
-                    bracket_filter.options = ["All", "Loser Bracket", "Winner Bracket", "Eliminated"]
+                    bracket_filter.options = ["All"] + ALL_BRACKET_STATUSES
                 bracket_filter.update()
                 roster_list.refresh()
 
@@ -1290,7 +1295,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             def roster_list():
                 users = sorted(cache["users"], key=lambda u: (u.get("username") or "").lower())
                 reg_by_uid = {str(r["user_id"]): r for r in cache["regs"] if r.get("game_type") == pool_filter.value}
-                status_opts = ["Loser Bracket", "Eliminated"] if pool_filter.value == "2nd_Chance" else ["Loser Bracket", "Winner Bracket", "Eliminated"]
+                status_opts = [s for s in ALL_BRACKET_STATUSES if s != "Winner Bracket"] if pool_filter.value == "2nd_Chance" else list(ALL_BRACKET_STATUSES)
                 query_txt = (search_input.value or "").strip().lower()
 
                 filtered_users = []
@@ -1471,7 +1476,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     def on_manual_status_change(e, rid=r["id"], reg_obj=r, target_uid=uid, target_pool=selected_pool):
                                         supabase.table("tournament_registrations").update({"bracket_status": e.value}).eq("id", rid).execute()
                                         reg_obj.update({"bracket_status": e.value})
-                                        if e.value == "Eliminated":
+                                        if not is_actively_picking(e.value):
                                             purge_future_picks_for_eliminated(supabase, target_uid, target_pool, current_week)
                                             cache["picks"] = [
                                                 p for p in cache["picks"]
@@ -1483,7 +1488,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                         status_opts,
                                         value=cur_st,
                                         on_change=on_manual_status_change,
-                                    ).props("dense outlined").classes("w-36 text-[11px]")
+                                    ).props("dense outlined").classes("w-48 text-[11px]")
                             elif is_pool_open:
                                 def enroll_player_now(target_uid=uid, target_name=uname, reg_row=r, gtype=selected_pool):
                                     if reg_row:
