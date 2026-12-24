@@ -159,11 +159,6 @@ async def render_overview_view(supabase, user, pool_slug: str):
         target_w = dist_week_select.value
         admin_override = bool(app.storage.user.get("admin_reveal_override", False))
 
-    @ui.refreshable
-    def overview_body():
-        target_w = dist_week_select.value
-        admin_override = bool(app.storage.user.get("admin_reveal_override", False))
-
         # --- POOL-SPECIFIC COLOR-BRANDED WEEKLY SUMMARY ---
         wk_title = get_week_full_label(target_w)
         wrong_wk = sum(
@@ -307,12 +302,29 @@ async def render_overview_view(supabase, user, pool_slug: str):
                         )
 
                         with ui.row().classes(f"items-center py-1.5 px-2 border-b {border_cls} {row_highlight} no-wrap gap-1"):
-                            with ui.row().classes(f"w-36 md:w-44 shrink-0 sticky left-0 z-10 {sticky_bg} {row_highlight} px-2 py-0.5 items-center gap-1 cursor-pointer"):
+                            is_real_admin = bool(app.storage.user.get("is_admin_cached")) and not bool(app.storage.user.get("masquerade_uid"))
+                            with ui.row().classes(
+                                f"w-36 md:w-44 shrink-0 sticky left-0 z-10 {sticky_bg} {row_highlight} px-2 py-0.5 items-center gap-1 cursor-pointer"
+                                + (" hover:bg-blue-500/10" if is_real_admin else "")
+                            ) as player_cell:
                                 name_cls = "font-black text-blue-500" if is_own_row else "font-bold"
-                                ui.label(pl["username"]).classes(f"text-xs md:text-sm truncate {name_cls}")
+                                ui.label(pl["username"]).classes(
+                                    f"text-xs md:text-sm truncate {name_cls}" + (" hover:underline" if is_real_admin else "")
+                                )
                                 if pl["full_name"]:
                                     with ui.tooltip():
                                         ui.label(pl["full_name"])
+
+                            if is_real_admin:
+                                def open_in_user_mgmt(target_uid=pl["uid"], target_pool=pool_slug):
+                                    app.storage.user["admin_target_tab"] = "users"
+                                    app.storage.user["admin_user_search"] = target_uid
+                                    app.storage.user["admin_user_pool"] = target_pool
+                                    app.storage.user["active_route"] = "/admin"
+                                    ui.run_javascript("window.location.href = '/admin'")
+
+                                player_cell.on("click", open_in_user_mgmt)
+                                player_cell.tooltip("Open in Admin → User Management")
 
                             for w in visible_weeks:
                                 col_w = week_col_widths[w]
