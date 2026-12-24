@@ -197,10 +197,13 @@ def main():
             except Exception as e:
                 print(f"Admin push failed for {adm_name}: {e}")
 
+    from tiebreaker_helper import is_actively_picking
+
     # --- 2. PLAYER PICK REMINDERS (ALL MULTI-PICK SCENARIOS) ---
-    regs = supabase.table("tournament_registrations").select(
+    raw_regs = supabase.table("tournament_registrations").select(
         "user_id, game_type, is_enrolled, bracket_status"
-    ).eq("is_enrolled", True).neq("bracket_status", "Eliminated").execute().data or []
+    ).eq("is_enrolled", True).execute().data or []
+    regs = [r for r in raw_regs if is_actively_picking(r.get("bracket_status"))]
 
     week_picks = supabase.table("user_picks").select(
         "user_id, game_type, team_picked, pick_state"
