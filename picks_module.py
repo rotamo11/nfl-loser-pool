@@ -184,8 +184,11 @@ async def render_picks_view(supabase, user, pool_slug: str):
         return
 
     # Elimination Message Directing User to Standings Page
-    if current_status == "Eliminated":
-        ui.label("Tough break — you’re a winner and have been eliminated from this pool. Check out the Standings page to follow and admire the remaining losers.").classes("text-red-600 font-bold")
+    if not is_actively_picking(current_status):
+        if "Winner" in current_status:
+            ui.label(f"🏆 Congratulations — {current_status}! Check out the Standings page to view the final podium.").classes("text-emerald-600 font-bold")
+        else:
+            ui.label("Tough break — you’re a winner and have been eliminated from this pool. Check out the Standings page to follow and admire the remaining losers.").classes("text-red-600 font-bold")
         return
 
     draft_picks = set()
@@ -441,6 +444,27 @@ async def render_picks_view(supabase, user, pool_slug: str):
                         ui.label(f"🔒 {time_label} - Deadline Has Passed").classes("text-xs text-red-500 font-semibold mt-1")
                     else:
                         ui.label(f"{time_label}").classes("text-xs text-gray-500 dark:text-gray-400 mt-1")
+
+        if target_week == 22:
+            with ui.card().classes("w-full p-3.5 mt-3 border border-amber-500/40 shadow-none"):
+                ui.label("Super Bowl Tiebreaker: Combined Total Points").classes("text-sm font-extrabold mb-1")
+                ui.label("Predict the combined final score of both teams (closest without going over breaks any remaining tie).").classes("text-xs opacity-75 mb-2")
+                with ui.row().classes("items-center gap-2"):
+                    sb_pred_in = ui.number(
+                        "Combined Points",
+                        value=active_reg.get("sb_total_points"),
+                        min=0,
+                        max=200,
+                        precision=0,
+                    ).props("dense outlined").classes("w-40")
+
+                    def save_sb_prediction():
+                        val = int(sb_pred_in.value) if sb_pred_in.value is not None else None
+                        supabase.table("tournament_registrations").update({"sb_total_points": val}).eq("id", active_reg["id"]).execute()
+                        active_reg["sb_total_points"] = val
+                        ui.notify(f"Saved Super Bowl tiebreaker prediction: {val} pts!", type="positive")
+
+                    ui.button("Save Points", on_click=save_sb_prediction, color="primary").props("dense").classes("font-bold")
 
         # --- USE MY BYE SLOT SECTION ---
         ui.separator().classes("my-4")
