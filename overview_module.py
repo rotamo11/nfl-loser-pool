@@ -288,7 +288,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
             with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4 {scroll_marker}"):
                 with ui.column().classes("min-w-max gap-0"):
                     with ui.row().classes(f"items-center py-2 px-2 {header_bg} border-b {border_cls} text-xs font-extrabold no-wrap gap-1"):
-                        ui.label("Player").classes(f"w-36 md:w-44 shrink-0 sticky left-0 z-10 {header_bg} px-2 py-0.5")
+                        ui.label("Player").classes(f"w-36 md:w-44 shrink-0 sticky left-0 z-20 {header_bg} px-2 py-0.5")
                         for w in visible_weeks:
                             ui.label(get_week_col_header(w)).classes(f"{week_col_widths[w]} text-center")
 
@@ -301,11 +301,11 @@ async def render_overview_view(supabase, user, pool_slug: str):
                             if is_own_row else ""
                         )
 
+                        sticky_own_bg = ("bg-slate-800" if is_dark else "bg-blue-50") if is_own_row else sticky_bg
                         with ui.row().classes(f"items-center py-1.5 px-2 border-b {border_cls} {row_highlight} no-wrap gap-1"):
                             is_real_admin = bool(app.storage.user.get("is_admin_cached")) and not bool(app.storage.user.get("masquerade_uid"))
                             with ui.row().classes(
-                                f"w-36 md:w-44 shrink-0 sticky left-0 z-10 {sticky_bg} {row_highlight} px-2 py-0.5 items-center gap-1 cursor-pointer"
-                                + (" hover:bg-blue-500/10" if is_real_admin else "")
+                                f"w-36 md:w-44 shrink-0 sticky left-0 z-20 {sticky_own_bg} px-2 py-0.5 items-center gap-1 cursor-pointer"
                             ) as player_cell:
                                 name_cls = "font-black text-blue-500" if is_own_row else "font-bold"
                                 ui.label(pl["username"]).classes(
@@ -324,7 +324,6 @@ async def render_overview_view(supabase, user, pool_slug: str):
                                     ui.run_javascript("window.location.href = '/admin'")
 
                                 player_cell.on("click", open_in_user_mgmt)
-                                player_cell.tooltip("Open in Admin → User Management")
 
                             for w in visible_weeks:
                                 col_w = week_col_widths[w]
