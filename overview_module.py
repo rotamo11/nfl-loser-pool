@@ -1,7 +1,8 @@
 import os
 import asyncio
 from nicegui import ui, app, run
-from picks_module import get_current_nfl_week, get_logo_url
+from picks_module import get_current_nfl_week, get_week_label, get_logo_url
+from tiebreaker_helper import BRACKET_DISPLAY_ORDER, is_actively_picking
 
 def get_week_col_header(w: int) -> str:
     if w <= 18:
@@ -53,8 +54,8 @@ async def render_overview_view(supabase, user, pool_slug: str):
         if state in ["Correct", "Incorrect"]:
             team_week_outcomes[(w, clean_t)] = state
 
-    # A week is ONLY fully finalized when EVERY active (non-eliminated) player has finalized all required picks
-    active_uid_set = {str(r["user_id"]) for r in regs if r.get("bracket_status") != "Eliminated"}
+    # A week is ONLY fully finalized when EVERY active player has finalized all required picks
+    active_uid_set = {str(r["user_id"]) for r in regs if is_actively_picking(r.get("bracket_status"))}
     sched_rows = await run.io_bound(lambda: supabase.table("nfl_schedule").select("id, week").execute().data or [])
     games_per_week = {}
     for s in sched_rows:
@@ -86,7 +87,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
 
     viewer_reg = next((r for r in regs if str(r["user_id"]) == current_user_id), None)
     viewer_status = viewer_reg.get("bracket_status", "Not Enrolled") if viewer_reg else "Not Enrolled"
-    is_viewer_active = bool(viewer_reg and viewer_status != "Eliminated")
+    is_viewer_active = bool(viewer_reg and is_actively_picking(viewer_status))
 
     viewer_finalized_weeks = set()
     if is_viewer_active:
@@ -99,7 +100,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
             if my_fin_cnt >= req_cnt:
                 viewer_finalized_weeks.add(w)
 
-    active_total = sum(1 for r in regs if r.get("bracket_status") != "Eliminated")
+    active_total = sum(1 for r in regs if is_actively_picking(r.get("bracket_status")))
 
     ui.label(f"{pool_label} Pool - Standings").classes("text-xl font-black")
 
@@ -171,10 +172,11 @@ async def render_overview_view(supabase, user, pool_slug: str):
             if p.get("pick_state") == "Incorrect"
         )
 
+        elim_statuses = {"Eliminated", "Eliminated This Week", "Status Pending"}
         elim_this_wk = 0
         thresh = 1 if pool_slug == "2nd_Chance" else 2
         for r in regs:
-            if r.get("bracket_status") != "Eliminated":
+            if r.get("bracket_status") not in elim_statuses:
                 continue
             uid = str(r["user_id"])
             u_wk_map = picks_by_user.get(uid, {})
@@ -191,7 +193,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
 
         loser_cnt = sum(1 for r in regs if r.get("bracket_status") == "Loser Bracket")
         winner_cnt = sum(1 for r in regs if r.get("bracket_status") == "Winner Bracket")
-        elim_cnt = sum(1 for r in regs if r.get("bracket_status") == "Eliminated")
+        elim_cnt = sum(1 for r in regs if r.get("bracket_status") in elim_statuses)
 
         brand_hex = "#974706" if pool_slug == "2nd_Chance" else "#1d3d70"
         with ui.card().classes("w-full p-3.5 mb-3 text-white shadow-none").style(f"background-color: {brand_hex};"):
@@ -283,7 +285,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 else:
                     week_col_widths[w] = "w-16 shrink-0"
 
-            scroll_marker = "active-bracket-scroll" if section_title.startswith(("Loser Bracket", "Winner Bracket")) else ""
+            scroll_marker = "active-bracket-scroll" if section_title.startswith(("Loser Bracket", "Winner Bracket", "Tiebreaker for")) else ""
             with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4 {scroll_marker}"):
                 with ui.column().classes("min-w-max gap-0"):
                     with ui.row().classes(f"items-center py-2 px-2 {header_bg} border-b {border_cls} text-xs font-extrabold no-wrap gap-1"):
@@ -349,28 +351,30 @@ async def render_overview_view(supabase, user, pool_slug: str):
                                                     ui.html(f'<img src="{url}" class="w-4 h-3 object-contain p-0.5 shrink-0" />')
                                                 ui.label(display_txt).classes("leading-none")
 
-        loser_bracket, winner_bracket, eliminated = [], [], []
+        grouped_players: dict[str, list[dict]] = {}
         for r in regs:
             uid = str(r["user_id"])
             info = user_map.get(uid, {"username": "Unknown", "full_name": ""})
             player_obj = {"uid": uid, "username": info["username"], "full_name": info["full_name"]}
             status = r.get("bracket_status") or "Loser Bracket"
+            if status == "Winner Bracket" and pool_slug == "2nd_Chance":
+                status = "Eliminated"
+            grouped_players.setdefault(status, []).append(player_obj)
 
-            if status == "Loser Bracket":
-                loser_bracket.append(player_obj)
-            elif status == "Winner Bracket" and pool_slug != "2nd_Chance":
-                winner_bracket.append(player_obj)
-            else:
-                eliminated.append(player_obj)
-
-        build_bracket_section("Loser Bracket (0 Wrong)", "positive", loser_bracket)
-        if pool_slug != "2nd_Chance":
-            build_bracket_section("Winner Bracket (1 Wrong)", "warning", winner_bracket)
-        build_bracket_section(
-            "Eliminated (1+ Wrong)" if pool_slug == "2nd_Chance" else "Eliminated (2+ Wrong)",
-            "negative",
-            eliminated
-        )
+        for status_label, badge_clr in BRACKET_DISPLAY_ORDER:
+            if status_label == "Winner Bracket" and pool_slug == "2nd_Chance":
+                continue
+            plist = grouped_players.get(status_label, [])
+            if not plist:
+                continue
+            display_hdr = status_label
+            if status_label == "Loser Bracket":
+                display_hdr = "Loser Bracket (0 Wrong)"
+            elif status_label == "Winner Bracket":
+                display_hdr = "Winner Bracket (1 Wrong)"
+            elif status_label == "Eliminated":
+                display_hdr = "Eliminated (1+ Wrong)" if pool_slug == "2nd_Chance" else "Eliminated (2+ Wrong)"
+            build_bracket_section(display_hdr, badge_clr, plist)
 
     def scroll_active_brackets_right():
         ui.run_javascript("""
