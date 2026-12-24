@@ -15,6 +15,7 @@ from rules_module import render_rules_view
 from profile_module import render_profile_view
 from admin_module import render_admin_view, is_admin_user
 from enrollment_helper import get_open_registration_pools, notify_admins_of_join_request
+from tiebreaker_helper import is_actively_picking
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ.get("SUPABASE_KEY", "")
@@ -212,13 +213,13 @@ def get_login_landing_defaults(uid: str) -> tuple[str, str]:
         main_reg = by_pool.get("Main")
         sc_reg = by_pool.get("2nd_Chance")
 
-        main_elim = bool(main_reg and main_reg.get("bracket_status") == "Eliminated")
-        sc_active = bool(sc_reg and sc_reg.get("bracket_status") != "Eliminated")
+        main_elim = bool(main_reg and not is_actively_picking(main_reg.get("bracket_status")))
+        sc_active = bool(sc_reg and is_actively_picking(sc_reg.get("bracket_status")))
 
         if main_elim and sc_active:
             return "2nd_Chance", "/"
 
-        if enrolled and all(r.get("bracket_status") == "Eliminated" for r in enrolled):
+        if enrolled and all(not is_actively_picking(r.get("bracket_status")) for r in enrolled):
             return "Main", "/standings"
     except Exception:
         pass
