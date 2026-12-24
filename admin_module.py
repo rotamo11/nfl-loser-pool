@@ -322,6 +322,10 @@ async def render_admin_view(supabase, user, on_badge_change=None):
     refresh_hooks = {}
     init_pending_cnt = len(pending_data)
 
+    jump_tab = app.storage.user.pop("admin_target_tab", None)
+    jump_search = app.storage.user.pop("admin_user_search", "")
+    jump_pool = app.storage.user.pop("admin_user_pool", None)
+
     with ui.tabs().classes("w-full mb-3") as admin_tabs:
         t_results = ui.tab("Results")
         t_deadline = ui.tab("Deadline Tools")
@@ -332,7 +336,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             )
         t_users = ui.tab("User Management")
 
-    with ui.tab_panels(admin_tabs, value=t_results).classes("w-full bg-transparent"):
+    initial_tab = t_users if jump_tab == "users" else t_results
+    with ui.tab_panels(admin_tabs, value=initial_tab).classes("w-full bg-transparent"):
         with ui.tab_panel(t_results).classes("px-0"):
             week_opts = {w: f"{get_week_label(w)} (current)" if w == current_week else get_week_label(w) for w in range(1, 23)}
             with ui.row().classes("w-full items-center justify-between gap-2 mb-3 flex-wrap"):
@@ -469,7 +474,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                                 b.classes(remove="bg-blue-600 text-white border-blue-500 shadow-sm", add="opacity-60 border-slate-300 dark:border-slate-700")
                                     return select_opt
 
-                                for idx_opt, opt_val in enumerate(["PENDING", away, home, "TIE"]):
+                                result_choices = ["PENDING", away, home] if w_num >= 19 else ["PENDING", away, home, "TIE"]
+                                for idx_opt, opt_val in enumerate(result_choices):
                                     if idx_opt == 2:
                                         ui.label("@").classes("text-xs font-black text-slate-400")
                                     is_active = (opt_val == init_val)
@@ -485,7 +491,9 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     opt_box.on("click", make_selector(opt_val, opt_buttons, state_holder))
 
                             with ui.row().classes("items-center gap-2 shrink-0"):
-                                chk = ui.checkbox("🎯 SO", value=db_so).props("dense").classes("text-xs font-bold")
+                                chk = None
+                                if w_num < 19:
+                                    chk = ui.checkbox("🎯 SO", value=db_so).props("dense").classes("text-xs font-bold")
                                 sb_inp = None
                                 if w_num == 22:
                                     sb_inp = ui.number(
@@ -616,7 +624,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 "away": it["away"],
                                 "home": it["home"],
                                 "res_val": it["state"]["value"],
-                                "so_val": it["chk"].value,
+                                "so_val": bool(it["chk"].value) if it.get("chk") else False,
                                 "sb_pts": int(it["sb_inp"].value) if (it.get("sb_inp") and it["sb_inp"].value is not None) else None,
                             }
                             for mid, it in controls.items()
@@ -1268,12 +1276,13 @@ async def render_admin_view(supabase, user, on_badge_change=None):
         # TAB 5: USER MANAGEMENT (WITH INLINE MASQUERADE BUTTON)
         # ================================================================
         with ui.tab_panel(t_users).classes("px-0"):
+            init_pool = jump_pool if jump_pool in ["Main", "2nd_Chance"] else "Main"
             with ui.row().classes("w-full items-center gap-3 mb-3 flex-wrap"):
-                pool_filter = ui.select(["Main", "2nd_Chance"], value="Main", label="Pool").classes("w-36")
+                pool_filter = ui.select(["Main", "2nd_Chance"], value=init_pool, label="Pool").classes("w-36")
                 enroll_filter = ui.select(["All", "Enrolled", "Not Enrolled"], value="All", label="Enrollment").classes("w-36")
                 paid_filter = ui.select(["All", "Paid", "Not Paid"], value="All", label="Payment").classes("w-36")
                 bracket_filter = ui.select(["All"] + ALL_BRACKET_STATUSES, value="All", label="Bracket Status").classes("w-52")
-                search_input = ui.input(label="Search Name / Username / Email / ID / Notes", placeholder="Type to filter...").props("clearable").classes("flex-1 min-w-[200px]")
+                search_input = ui.input(label="Search Name / Username / Email / ID / Notes", value=jump_search, placeholder="Type to filter...").props("clearable").classes("flex-1 min-w-[200px]")
 
             def on_pool_change():
                 if pool_filter.value == "2nd_Chance":
