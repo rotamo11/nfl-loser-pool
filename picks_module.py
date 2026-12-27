@@ -184,10 +184,15 @@ async def render_picks_view(supabase, user, pool_slug: str):
                 ui.label(f"Registration for {pool_label} is currently closed. Contact the Commissioner for assistance.").classes("text-xs opacity-75")
         return
 
-    # Elimination Message Directing User to Standings Page
+    # Elimination / Winner / Status Pending Message Directing User to Standings Page
     if not is_actively_picking(current_status):
         if "Winner" in current_status:
             ui.label(f"🏆 Congratulations — {current_status}! Check out the Standings page to view the final podium.").classes("text-emerald-600 font-bold")
+        elif current_status == "Status Pending":
+            ui.label(
+                "⏳ Status Pending: Your elimination status depends on the remaining games this week and potential tiebreakers. "
+                "Check back once all games for this week are final (or view the Standings page)."
+            ).classes("text-amber-600 dark:text-amber-400 font-bold")
         else:
             ui.label("Tough break — you’re a winner and have been eliminated from this pool. Check out the Standings page to follow and admire the remaining losers.").classes("text-red-600 font-bold")
         return
