@@ -190,9 +190,22 @@ async def render_overview_view(supabase, user, pool_slug: str):
         winner_cnt = sum(1 for r in regs if r.get("bracket_status") == "Winner Bracket")
         elim_cnt = sum(1 for r in regs if r.get("bracket_status") in elim_statuses)
 
+        picked_teams_wk = {
+            p["team_picked"].replace("_SO", "").strip().upper()
+            for uid in enrolled_uid_set
+            for p in picks_by_user.get(uid, {}).get(target_w, [])
+            if p.get("pick_state") in ["Finalized", "Correct", "Incorrect"]
+        }
+        non_bye_picked = {t for t in picked_teams_wk if t != "BYE"}
+        all_picked_scored = bool(picked_teams_wk) and all(
+            team_week_outcomes.get((target_w, t)) in ["Correct", "Incorrect"]
+            for t in non_bye_picked
+        )
+        summary_suffix = "Results" if all_picked_scored else "In Progress"
+
         brand_hex = "#974706" if pool_slug == "2nd_Chance" else "#1d3d70"
         with ui.card().classes("w-full p-3.5 mb-3 text-white shadow-none").style(f"background-color: {brand_hex};"):
-            ui.label(f"{wk_title} Summary - {pool_label} Pool").classes("font-black text-sm md:text-base mb-1")
+            ui.label(f"{wk_title} Summary - {pool_label} Pool - {summary_suffix}").classes("font-black text-sm md:text-base mb-1")
             ui.label(f"Wrong Picks This Week: {wrong_wk}").classes("text-xs font-bold")
             ui.label(f"Players Eliminated This Week: {elim_this_wk}").classes("text-xs font-bold mb-1")
             if pool_slug == "2nd_Chance":
