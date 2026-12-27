@@ -42,7 +42,6 @@ def auto_finalize_started_games():
     now_et = datetime.datetime.now(ET_ZONE)
     current_week = background_cron_reminders.get_current_nfl_week()
 
-    # Skip if Sunday Noon ET deadline has already passed (handled by Sunday Noon lock)
     matches = supabase.table("nfl_schedule").select("away_team, home_team, kickoff_time").eq("week", current_week).execute().data or []
     started_teams = set()
     for m in matches:
@@ -67,27 +66,27 @@ def auto_finalize_started_games():
         .execute()
         .data or []
     )
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    for p in conf_rows:
-        base_t = (p.get("team_picked") or "").replace("_SO", "").upper().strip()
-        if base_t in started_teams:
-            supabase.table("user_picks").update({
-                "pick_state": "Finalized",
-                "updated_by": "System (Kickoff Lock)",
-                "updated_at": now_iso,
-            }).eq("id", p["id"]).execute()
+    lock_ids = [
+        p["id"] for p in conf_rows
+        if (p.get("team_picked") or "").replace("_SO", "").upper().strip() in started_teams
+    ]
+    if lock_ids:
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        supabase.table("user_picks").update({
+            "pick_state": "Finalized",
+            "modified_by": "System (Kickoff Lock)",
+            "modified": now_iso,
+        }).in_("id", lock_ids).execute()
+        print(f"[Scheduler] Kickoff lock finalized {len(lock_ids)} Confirmed pick(s) for Week {current_week}.")
 
 async def railway_scheduler_loop():
-    """Checks every 15 seconds for Thu 12:00 PM ET, Sun 9:00 AM ET, and Sun 12:00 PM ET."""
-    tick = 0
+    """Checks every 15 seconds for started early games, Thu/Sun reminders, and Sun Noon lock."""
     while True:
         try:
             now_et = datetime.datetime.now(ET_ZONE)
             date_tag = now_et.strftime("%Y-%m-%d")
-            
-            if tick % 4 == 0:
-                await run.io_bound(auto_finalize_started_games)
-            tick += 1
+
+            await run.io_bound(auto_finalize_started_games)
             
             # 1. Thursday 12:00 PM ET -> Missing Pick & Default Team Reminders
             if now_et.weekday() == 3 and now_et.hour == 12 and now_et.minute < 5:
