@@ -387,16 +387,31 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 m_wrong, m_elim_wk, m_l, m_w, m_e = calc_pool_stats("Main")
                 sc_wrong, sc_elim_wk, sc_l, _, sc_e = calc_pool_stats("2nd_Chance")
 
+                def get_pool_summary_suffix(pool_slug: str) -> str:
+                    enr_uids = {str(r["user_id"]) for r in enr_regs if r.get("game_type") == pool_slug}
+                    p_wk = [p for p in wk_picks if p.get("game_type") == pool_slug and str(p.get("user_id")) in enr_uids]
+                    if not p_wk:
+                        return "In Progress"
+                    all_scored = all(
+                        p.get("pick_state") in ["Correct", "Incorrect"]
+                        or (p.get("team_picked") or "").upper().strip() == "BYE"
+                        for p in p_wk
+                    )
+                    return "Results" if all_scored else "In Progress"
+
+                m_suffix = get_pool_summary_suffix("Main")
+                sc_suffix = get_pool_summary_suffix("2nd_Chance")
+
                 wk_title = get_week_label(w_num)
                 with ui.grid().classes("w-full grid-cols-1 md:grid-cols-2 gap-3 mb-4"):
                     with ui.card().classes("p-3.5 text-white shadow-none").style("background-color: #1d3d70;"):
-                        ui.label(f"{wk_title} Summary - Main Pool").classes("font-black text-sm md:text-base mb-1")
+                        ui.label(f"{wk_title} Summary - Main Pool - {m_suffix}").classes("font-black text-sm md:text-base mb-1")
                         ui.label(f"Wrong Picks This Week: {m_wrong}").classes("text-xs font-bold")
                         ui.label(f"Players Eliminated This Week: {m_elim_wk}").classes("text-xs font-bold mb-1")
                         ui.label(f"Loser Bracket: {m_l}  |  Winner Bracket: {m_w}  |  Eliminated: {m_e}").classes("text-xs font-extrabold opacity-90")
 
                     with ui.card().classes("p-3.5 text-white shadow-none").style("background-color: #974706;"):
-                        ui.label(f"{wk_title} Summary - 2nd Chance Pool").classes("font-black text-sm md:text-base mb-1")
+                        ui.label(f"{wk_title} Summary - 2nd Chance Pool - {sc_suffix}").classes("font-black text-sm md:text-base mb-1")
                         ui.label(f"Wrong Picks This Week: {sc_wrong}").classes("text-xs font-bold")
                         ui.label(f"Players Eliminated This Week: {sc_elim_wk}").classes("text-xs font-bold mb-1")
                         ui.label(f"Loser Bracket: {sc_l}  |  Eliminated: {sc_e}").classes("text-xs font-extrabold opacity-90")
