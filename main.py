@@ -87,7 +87,18 @@ async def railway_scheduler_loop():
             date_tag = now_et.strftime("%Y-%m-%d")
 
             await run.io_bound(auto_finalize_started_games)
-            
+
+            # 0. Wednesday 12:00 AM ET -> Roll prior week's 'Eliminated This Week' into 'Eliminated'
+            if now_et.weekday() == 2 and now_et.hour == 0 and now_et.minute < 5:
+                if await run.io_bound(claim_cron_slot, f"rollover_elim_wed_{date_tag}"):
+                    print(f"[Scheduler] Rolling 'Eliminated This Week' -> 'Eliminated' for new week ({date_tag})...")
+                    await run.io_bound(
+                        lambda: supabase.table("tournament_registrations")
+                        .update({"bracket_status": "Eliminated"})
+                        .eq("bracket_status", "Eliminated This Week")
+                        .execute()
+                    )
+
             # 1. Thursday 12:00 PM ET -> Missing Pick & Default Team Reminders
             if now_et.weekday() == 3 and now_et.hour == 12 and now_et.minute < 5:
                 if await run.io_bound(claim_cron_slot, f"reminders_thu_{date_tag}"):
