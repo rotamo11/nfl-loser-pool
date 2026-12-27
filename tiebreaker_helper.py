@@ -168,8 +168,9 @@ def recalculate_pool_brackets(
 
     updates_by_id: dict[int, str] = {}
 
-    # 1. Roll prior 'Eliminated This Week' into 'Eliminated' once all games of current week are scored
-    if all_games_scored:
+    # 1. Roll prior 'Eliminated This Week' into 'Eliminated' as soon as the new week starts scoring
+    any_game_scored = any(bool(m.get("winner")) for m in week_matches)
+    if any_game_scored:
         for r in pool_regs:
             if r.get("bracket_status") == "Eliminated This Week":
                 updates_by_id[r["id"]] = "Eliminated"
