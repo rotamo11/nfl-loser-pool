@@ -282,7 +282,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
 
             scroll_marker = (
                 "active-bracket-scroll"
-                if section_title.startswith(("Loser Bracket", "Winner Bracket", "Tiebreaker for", "Eliminated This Week"))
+                if section_title.startswith(("Loser Bracket", "Winner Bracket", "Tiebreaker for", "Eliminated This Week", "Status Pending"))
                 else ""
             )
             with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4 {scroll_marker}"):
