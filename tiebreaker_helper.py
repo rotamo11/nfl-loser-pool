@@ -251,5 +251,5 @@ def recalculate_pool_brackets(
             supabase.table("tournament_registrations").update({"bracket_status": new_st}).eq("id", r["id"]).execute()
             r["bracket_status"] = new_st
         final_st = r.get("bracket_status") or "Loser Bracket"
-        if not is_actively_picking(final_st):
+        if final_st in ("Eliminated", "Eliminated This Week"):
             purge_fn(supabase, str(r["user_id"]), pool_slug, week_num)
