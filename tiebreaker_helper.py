@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 BRACKET_DISPLAY_ORDER = [
-    ("1st Place Winner", "amber-8"),
-    ("1st & 2nd Place Winner", "amber-8"),
-    ("1st, 2nd, & 3rd Place Winner", "amber-8"),
-    ("2nd Place Winner", "blue-grey-6"),
-    ("2nd & 3rd Place Winner", "blue-grey-6"),
-    ("3rd Place Winner", "brown-6"),
     ("Loser Bracket", "positive"),
     ("Winner Bracket", "warning"),
     ("Tiebreaker for 1st & 2nd", "purple"),
     ("Tiebreaker for 1st, 2nd, & 3rd", "purple"),
     ("Tiebreaker for 2nd & 3rd", "purple"),
     ("Tiebreaker for 3rd", "purple"),
+    ("1st Place Loser", "amber-8"),
+    ("1st & 2nd Place Loser", "amber-8"),
+    ("1st, 2nd, & 3rd Place Loser", "amber-8"),
+    ("2nd Place Loser", "blue-grey-6"),
+    ("2nd & 3rd Place Loser", "blue-grey-6"),
+    ("3rd Place Loser", "brown-6"),
     ("Status Pending", "orange-8"),
     ("Eliminated This Week", "deep-orange-9"),
     ("Eliminated", "negative"),
@@ -32,20 +32,86 @@ ACTIVE_PICKING_STATUSES = {
     "Winner Bracket",
 } | TIEBREAKER_STATUSES
 
-WINNER_SPOT_MAP = {
-    "1st Place Winner": {1},
-    "1st & 2nd Place Winner": {1, 2},
-    "1st, 2nd, & 3rd Place Winner": {1, 2, 3},
-    "2nd Place Winner": {2},
-    "2nd & 3rd Place Winner": {2, 3},
-    "3rd Place Winner": {3},
+PODIUM_SPOT_MAP = {
+    "1st Place Loser": [1],
+    "1st & 2nd Place Loser": [1, 2],
+    "1st, 2nd, & 3rd Place Loser": [1, 2, 3],
+    "2nd Place Loser": [2],
+    "2nd & 3rd Place Loser": [2, 3],
+    "3rd Place Loser": [3],
 }
+
+DEFAULT_POOL_SETTINGS = {
+    "Main": {
+        "game_type": "Main",
+        "player_count": 74,
+        "entry_fee": 25,
+        "first_place_payout": 1110,
+        "second_place_payout": 555,
+        "third_place_payout": 185,
+        "weekly_challenge_per_player": 0,
+        "admin_fee_per_player": 0,
+        "enable_weekly_challenges": False,
+        "last_year_losers": "S. King ($765) • A. Conley ($382.50) • B. Kazmierski ($127.50)",
+    },
+    "2nd_Chance": {
+        "game_type": "2nd_Chance",
+        "player_count": 26,
+        "entry_fee": 25,
+        "first_place_payout": 390,
+        "second_place_payout": 195,
+        "third_place_payout": 65,
+        "weekly_challenge_per_player": 0,
+        "admin_fee_per_player": 0,
+        "enable_weekly_challenges": False,
+        "last_year_losers": "D. Bobrow ($300) • M. Ellis ($150) • D. Tashima ($50)",
+    },
+}
+
+def fmt_money(val) -> str:
+    num = float(val or 0)
+    return f"${int(num)}" if num.is_integer() else f"${num:,.2f}"
+
+def get_pool_settings_map(supabase) -> dict[str, dict]:
+    res = {k: dict(v) for k, v in DEFAULT_POOL_SETTINGS.items()}
+    try:
+        rows = supabase.table("pool_settings").select("*").execute().data or []
+        for r in rows:
+            gt = r.get("game_type")
+            if gt in res:
+                res[gt].update(r)
+    except Exception:
+        pass
+    return res
+
+def get_podium_payout_amount(status: str, pool_cfg: dict) -> float:
+    spots = PODIUM_SPOT_MAP.get(status)
+    if not spots:
+        return 0.0
+    spot_vals = {
+        1: float(pool_cfg.get("first_place_payout") or 0),
+        2: float(pool_cfg.get("second_place_payout") or 0),
+        3: float(pool_cfg.get("third_place_payout") or 0),
+    }
+    return sum(spot_vals[s] for s in spots) / len(spots)
+
+def get_podium_place_phrase(status: str) -> str:
+    return {
+        "1st Place Loser": "1st",
+        "1st & 2nd Place Loser": "tied for 1st & 2nd",
+        "1st, 2nd, & 3rd Place Loser": "tied for 1st, 2nd, & 3rd",
+        "2nd Place Loser": "2nd",
+        "2nd & 3rd Place Loser": "tied for 2nd & 3rd",
+        "3rd Place Loser": "3rd",
+    }.get(status, "")
+
+def is_podium_loser(bracket_status: str | None) -> bool:
+    return (bracket_status or "") in PODIUM_SPOT_MAP
 
 def is_actively_picking(bracket_status: str | None) -> bool:
     return (bracket_status or "Loser Bracket") in ACTIVE_PICKING_STATUSES
 
 def _sb_points_sort_key(sb_guess: int | None, sb_actual: int | None) -> tuple[int, int]:
-    """Closest without going over wins; if all over (or no guess), closest wins."""
     if sb_actual is None:
         return (0, 0)
     if sb_guess is None:
@@ -63,7 +129,6 @@ def _assign_podium_spots(
     used_bye: dict[str, bool],
     week_wrong: dict[str, int] | None = None,
 ) -> dict[str, str]:
-    """Ranks candidates by tiebreakers and maps user_id -> final or tiebreaker bracket_status."""
     if not candidates:
         return {}
     if not spots:
@@ -97,7 +162,7 @@ def _assign_podium_spots(
         n = len(tier)
         if n == 1:
             top_spot = rem_spots.pop(0)
-            label = {1: "1st Place Winner", 2: "2nd Place Winner", 3: "3rd Place Winner"}[top_spot]
+            label = {1: "1st Place Loser", 2: "2nd Place Loser", 3: "3rd Place Loser"}[top_spot]
             assignments[str(tier[0]["user_id"])] = label
         else:
             claimed = rem_spots[:n]
@@ -105,17 +170,17 @@ def _assign_podium_spots(
             spot_set = set(claimed)
             if is_super_bowl:
                 if spot_set == {1, 2, 3}:
-                    lbl = "1st, 2nd, & 3rd Place Winner"
+                    lbl = "1st, 2nd, & 3rd Place Loser"
                 elif spot_set == {1, 2}:
-                    lbl = "1st & 2nd Place Winner"
+                    lbl = "1st & 2nd Place Loser"
                 elif spot_set == {2, 3}:
-                    lbl = "2nd & 3rd Place Winner"
+                    lbl = "2nd & 3rd Place Loser"
                 elif spot_set == {1}:
-                    lbl = "1st Place Winner"
+                    lbl = "1st Place Loser"
                 elif spot_set == {2}:
-                    lbl = "2nd Place Winner"
+                    lbl = "2nd Place Loser"
                 else:
-                    lbl = "3rd Place Winner"
+                    lbl = "3rd Place Loser"
             else:
                 if spot_set == {1, 2, 3}:
                     lbl = "Tiebreaker for 1st, 2nd, & 3rd"
@@ -144,7 +209,7 @@ def recalculate_pool_brackets(
     week_matches: list[dict],
     purge_fn,
 ):
-    """Evaluates eliminations, Status Pending, Tiebreakers, and Winners for one pool."""
+    """Evaluates eliminations, Status Pending, Tiebreakers, and Podium Losers without rolling Eliminated This Week early."""
     pool_regs = [r for r in all_regs if r.get("is_enrolled") and r.get("game_type") == pool_slug]
     pool_picks = [p for p in all_picks if p.get("game_type") == pool_slug]
     loss_limit = 1 if pool_slug == "2nd_Chance" else 2
@@ -168,16 +233,9 @@ def recalculate_pool_brackets(
 
     updates_by_id: dict[int, str] = {}
 
-    # 1. Roll prior 'Eliminated This Week' into 'Eliminated' as soon as the new week starts scoring
-    any_game_scored = any(bool(m.get("winner")) for m in week_matches)
-    if any_game_scored:
-        for r in pool_regs:
-            if r.get("bracket_status") == "Eliminated This Week":
-                updates_by_id[r["id"]] = "Eliminated"
-
-    # 2. Evaluate main/winner bracket players against loss threshold
+    # Evaluate active main/winner bracket players against loss threshold
     for r in pool_regs:
-        cur_st = updates_by_id.get(r["id"], r.get("bracket_status") or "Loser Bracket")
+        cur_st = r.get("bracket_status") or "Loser Bracket"
         if cur_st not in ("Loser Bracket", "Winner Bracket", "Status Pending"):
             continue
         uid = str(r["user_id"])
@@ -189,9 +247,8 @@ def recalculate_pool_brackets(
         else:
             updates_by_id[r["id"]] = "Loser Bracket"
 
-    # 3. Once all games in the week are scored, resolve Tiebreakers & Status Pending
+    # Once all games in the week are scored, resolve Tiebreakers & Status Pending
     if all_games_scored:
-        # First resolve any active Head-to-Head Tiebreaker groups
         tb_spot_map = {
             "Tiebreaker for 1st & 2nd": [1, 2],
             "Tiebreaker for 1st, 2nd, & 3rd": [1, 2, 3],
@@ -210,15 +267,14 @@ def recalculate_pool_brackets(
                 for r in tb_group:
                     updates_by_id[r["id"]] = res_map[str(r["user_id"])]
 
-        # Determine already claimed podium spots and remaining surviving players
         claimed_spots: set[int] = set()
         surviving: list[dict] = []
         pending_list: list[dict] = []
 
         for r in pool_regs:
             st = updates_by_id.get(r["id"], r.get("bracket_status") or "Loser Bracket")
-            if st in WINNER_SPOT_MAP:
-                claimed_spots.update(WINNER_SPOT_MAP[st])
+            if st in PODIUM_SPOT_MAP:
+                claimed_spots.update(PODIUM_SPOT_MAP[st])
             elif st in ("Loser Bracket", "Winner Bracket"):
                 surviving.append(r)
             elif st == "Status Pending":
@@ -226,18 +282,15 @@ def recalculate_pool_brackets(
 
         open_spots = [s for s in (1, 2, 3) if s not in claimed_spots]
 
-        # If 1 sole survivor remains and Spot 1 is open, crown 1st Place Winner!
         if len(surviving) == 1 and open_spots and open_spots[0] == 1:
             sole_survivor = surviving.pop(0)
-            updates_by_id[sole_survivor["id"]] = "1st Place Winner"
+            updates_by_id[sole_survivor["id"]] = "1st Place Loser"
             open_spots.pop(0)
 
-        # If surviving players >= remaining open podium spots, all Status Pending are simply Eliminated This Week
         if len(surviving) >= len(open_spots):
             for r in pending_list:
                 updates_by_id[r["id"]] = "Eliminated This Week"
         else:
-            # Spots remaining for pending_list are the open spots after surviving players
             spots_for_pending = open_spots[len(surviving):]
             res_map = _assign_podium_spots(
                 pending_list, spots_for_pending, is_super_bowl, sb_actual, season_wrong, used_bye
@@ -245,7 +298,6 @@ def recalculate_pool_brackets(
             for r in pending_list:
                 updates_by_id[r["id"]] = res_map[str(r["user_id"])]
 
-    # 4. Persist status updates and purge future picks for non-active players
     for r in pool_regs:
         new_st = updates_by_id.get(r["id"])
         if new_st and new_st != r.get("bracket_status"):
