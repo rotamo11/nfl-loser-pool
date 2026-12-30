@@ -365,8 +365,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             reg_tab_badge = ui.badge(str(init_pending_cnt), color="red").classes(
                 f"ml-1.5 text-[10px] font-black {'hidden' if init_pending_cnt == 0 else ''}"
             )
-        t_users = ui.tab("User Management")
         t_setup = ui.tab("Pool Setup")
+        t_users = ui.tab("User Management")
 
     initial_tab = t_users if jump_tab == "users" else t_results
     with ui.tab_panels(admin_tabs, value=initial_tab).classes("w-full bg-transparent"):
@@ -1360,13 +1360,12 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
             @ui.refreshable
             def roster_list():
-                try:
-                    users = sorted(cache["users"], key=lambda u: (u.get("username") or "").lower())
-                    reg_by_uid = {str(r["user_id"]): r for r in cache["regs"] if r.get("game_type") == pool_filter.value}
-                    base_statuses = list(ALL_BRACKET_STATUSES) if ALL_BRACKET_STATUSES else ["Loser Bracket", "Winner Bracket", "Eliminated"]
-                    status_opts = [s for s in base_statuses if s != "Winner Bracket"] if pool_filter.value == "2nd_Chance" else base_statuses
-                    if "Loser Bracket" not in status_opts:
-                        status_opts.insert(0, "Loser Bracket")
+                users = sorted(cache["users"], key=lambda u: (u.get("username") or "").lower())
+                reg_by_uid = {str(r["user_id"]): r for r in cache["regs"] if r.get("game_type") == pool_filter.value}
+                base_statuses = list(ALL_BRACKET_STATUSES) if ALL_BRACKET_STATUSES else ["Loser Bracket", "Winner Bracket", "Eliminated"]
+                status_opts = [s for s in base_statuses if s != "Winner Bracket"] if pool_filter.value == "2nd_Chance" else base_statuses
+                if "Loser Bracket" not in status_opts:
+                    status_opts.insert(0, "Loser Bracket")
                 query_txt = (search_input.value or "").strip().lower()
 
                 filtered_users = []
@@ -1715,6 +1714,5 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             ch_week_sel.on_value_change(lambda: side_challenge_editor.refresh())
             side_challenge_editor()
 
-            except Exception as err: ui.label(f"Roster Error: {err}").classes("text-xs font-bold text-red-500")
             refresh_hooks["roster"] = roster_list.refresh
             roster_list()
