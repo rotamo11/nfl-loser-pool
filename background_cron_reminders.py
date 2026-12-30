@@ -8,6 +8,7 @@ from email.message import EmailMessage
 from email.utils import formataddr
 from zoneinfo import ZoneInfo
 from supabase import create_client, Client
+from tiebreaker_helper import CURRENT_SEASON, is_actively_picking
 
 ET_ZONE = ZoneInfo("America/New_York")
 SEASON_START_WEDNESDAY = datetime.datetime(2026, 9, 9, 0, 0, 0, tzinfo=ET_ZONE)
@@ -128,7 +129,7 @@ def resolve_week_default_teams(supabase: Client, target_week: int, required_coun
 
 def resolve_week_default_info(supabase: Client, current_week: int) -> tuple[str, bool]:
     """Returns comma-joined active default teams and whether all required slots are saved."""
-    matches = supabase.table("nfl_schedule").select("id").eq("week", current_week).execute().data or []
+    matches = supabase.table("nfl_schedule").select("id").eq("season", CURRENT_SEASON).eq("week", current_week).execute().data or []
     req_cnt = get_required_picks(current_week, len(matches))
     teams, all_saved = resolve_week_default_teams(supabase, current_week, req_cnt)
     return (", ".join(teams) if teams else "NONE SET"), all_saved
@@ -197,19 +198,17 @@ def main():
             except Exception as e:
                 print(f"Admin push failed for {adm_name}: {e}")
 
-    from tiebreaker_helper import is_actively_picking
-
     # --- 2. PLAYER PICK REMINDERS (ALL MULTI-PICK SCENARIOS) ---
     raw_regs = supabase.table("tournament_registrations").select(
         "user_id, game_type, is_enrolled, bracket_status"
-    ).eq("is_enrolled", True).execute().data or []
+    ).eq("season", CURRENT_SEASON).eq("is_enrolled", True).execute().data or []
     regs = [r for r in raw_regs if is_actively_picking(r.get("bracket_status"))]
 
     week_picks = supabase.table("user_picks").select(
         "user_id, game_type, team_picked, pick_state"
-    ).eq("week", current_week).execute().data or []
+    ).eq("season", CURRENT_SEASON).eq("week", current_week).execute().data or []
 
-    matches = supabase.table("nfl_schedule").select("id").eq("week", current_week).execute().data or []
+    matches = supabase.table("nfl_schedule").select("id").eq("season", CURRENT_SEASON).eq("week", current_week).execute().data or []
     required_count = get_required_picks(current_week, len(matches))
 
     # Build per-user status across each active pool that isn't 100% Finalized
