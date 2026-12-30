@@ -10,7 +10,13 @@ from zoneinfo import ZoneInfo
 from nicegui import ui, app, run
 from picks_module import get_current_nfl_week, get_week_label, get_logo_url
 from enrollment_helper import ET_ZONE, get_open_registration_pools
-from tiebreaker_helper import ALL_BRACKET_STATUSES, is_actively_picking, recalculate_pool_brackets
+from tiebreaker_helper import (
+    ALL_BRACKET_STATUSES,
+    is_actively_picking,
+    is_podium_loser,
+    recalculate_pool_brackets,
+    get_pool_settings_map,
+)
 from background_cron_reminders import (
     send_smtp_email,
     send_ntfy_push,
@@ -334,6 +340,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             reg_tab_badge = ui.badge(str(init_pending_cnt), color="red").classes(
                 f"ml-1.5 text-[10px] font-black {'hidden' if init_pending_cnt == 0 else ''}"
             )
+        t_setup = ui.tab("Pool Setup")
         t_users = ui.tab("User Management")
 
     initial_tab = t_users if jump_tab == "users" else t_results
@@ -368,24 +375,31 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 def calc_pool_stats(pool_slug: str):
                     p_regs = [r for r in enr_regs if r.get("game_type") == pool_slug]
                     wrong_wk = sum(1 for p in wk_picks if p.get("game_type") == pool_slug and p.get("pick_state") == "Incorrect")
-                    elim_this_wk = 0
+                    elim_statuses = {"Eliminated", "Eliminated This Week", "Status Pending"}
+                    losers_det_wk, elim_this_wk = 0, 0
+                    thresh = 1 if pool_slug == "2nd_Chance" else 2
                     for r in p_regs:
-                        if r.get("bracket_status") != "Eliminated":
-                            continue
+                        st = r.get("bracket_status") or "Loser Bracket"
                         uid = str(r["user_id"])
-                        u_losses_up_to = [p for p in cache["picks"] if str(p["user_id"]) == uid and p.get("game_type") == pool_slug and p.get("pick_state") == "Incorrect" and p["week"] <= w_num]
+                        u_all = [p for p in cache["picks"] if str(p["user_id"]) == uid and p.get("game_type") == pool_slug]
+                        u_losses_up_to = [p for p in u_all if p.get("pick_state") == "Incorrect" and p["week"] <= w_num]
                         u_losses_before = [p for p in u_losses_up_to if p["week"] < w_num]
-                        thresh = 1 if pool_slug == "2nd_Chance" else 2
-                        if len(u_losses_before) < thresh and len(u_losses_up_to) >= thresh:
-                            elim_this_wk += 1
+                        if is_podium_loser(st):
+                            last_wk = max((p["week"] for p in u_all), default=0)
+                            if (len(u_losses_before) < thresh and len(u_losses_up_to) >= thresh) or last_wk == w_num:
+                                losers_det_wk += 1
+                        elif st in elim_statuses:
+                            if len(u_losses_before) < thresh and len(u_losses_up_to) >= thresh:
+                                elim_this_wk += 1
 
                     loser_cnt = sum(1 for r in p_regs if r.get("bracket_status") == "Loser Bracket")
                     winner_cnt = sum(1 for r in p_regs if r.get("bracket_status") == "Winner Bracket")
-                    elim_cnt = sum(1 for r in p_regs if r.get("bracket_status") == "Eliminated")
-                    return wrong_wk, elim_this_wk, loser_cnt, winner_cnt, elim_cnt
+                    losers_det_cnt = sum(1 for r in p_regs if is_podium_loser(r.get("bracket_status")))
+                    elim_cnt = sum(1 for r in p_regs if (r.get("bracket_status") in elim_statuses) or is_podium_loser(r.get("bracket_status")))
+                    return wrong_wk, losers_det_wk, elim_this_wk, loser_cnt, winner_cnt, losers_det_cnt, elim_cnt
 
-                m_wrong, m_elim_wk, m_l, m_w, m_e = calc_pool_stats("Main")
-                sc_wrong, sc_elim_wk, sc_l, _, sc_e = calc_pool_stats("2nd_Chance")
+                m_wrong, m_ld_wk, m_elim_wk, m_l, m_w, m_ld, m_e = calc_pool_stats("Main")
+                sc_wrong, sc_ld_wk, sc_elim_wk, sc_l, _, sc_ld, sc_e = calc_pool_stats("2nd_Chance")
 
                 def get_pool_summary_suffix(pool_slug: str) -> str:
                     enr_uids = {str(r["user_id"]) for r in enr_regs if r.get("game_type") == pool_slug}
@@ -407,14 +421,18 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     with ui.card().classes("p-3.5 text-white shadow-none").style("background-color: #1d3d70;"):
                         ui.label(f"{wk_title} Summary - Main Pool - {m_suffix}").classes("font-black text-sm md:text-base mb-1")
                         ui.label(f"Wrong Picks This Week: {m_wrong}").classes("text-xs font-bold")
+                        if m_ld_wk > 0:
+                            ui.label(f"Losers Determined This Week: {m_ld_wk}").classes("text-xs font-bold")
                         ui.label(f"Players Eliminated This Week: {m_elim_wk}").classes("text-xs font-bold mb-1")
-                        ui.label(f"Loser Bracket: {m_l}  |  Winner Bracket: {m_w}  |  Eliminated: {m_e}").classes("text-xs font-extrabold opacity-90")
+                        ui.label(f"Loser Bracket: {m_l}  |  Winner Bracket: {m_w}  |  Losers Determined: {m_ld}  |  Eliminated: {m_e}").classes("text-xs font-extrabold opacity-90")
 
                     with ui.card().classes("p-3.5 text-white shadow-none").style("background-color: #974706;"):
                         ui.label(f"{wk_title} Summary - 2nd Chance Pool - {sc_suffix}").classes("font-black text-sm md:text-base mb-1")
                         ui.label(f"Wrong Picks This Week: {sc_wrong}").classes("text-xs font-bold")
+                        if sc_ld_wk > 0:
+                            ui.label(f"Losers Determined This Week: {sc_ld_wk}").classes("text-xs font-bold")
                         ui.label(f"Players Eliminated This Week: {sc_elim_wk}").classes("text-xs font-bold mb-1")
-                        ui.label(f"Loser Bracket: {sc_l}  |  Eliminated: {sc_e}").classes("text-xs font-extrabold opacity-90")
+                        ui.label(f"Loser Bracket: {sc_l}  |  Losers Determined: {sc_ld}  |  Eliminated: {sc_e}").classes("text-xs font-extrabold opacity-90")
 
                 ui.label("Select the LOSER of each matchup (or tie) and select SO if it was a shutout.").classes("text-xs font-semibold opacity-75 mb-3")
                 matches = [m for m in cache["sched"] if m["week"] == w_num]
@@ -1288,7 +1306,126 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
                         ui.button("Save Window", on_click=save_window, color="primary").props("size=sm").classes("font-bold")
         # ================================================================
-        # TAB 5: USER MANAGEMENT (WITH INLINE MASQUERADE BUTTON)
+        # TAB 5: POOL SETUP (PURSES, PAYOUTS & NEXT-YEAR SIDE CHALLENGES)
+        # ================================================================
+        with ui.tab_panel(t_setup).classes("px-0"):
+            ui.label("Pool Purse, Payouts & Header Configuration").classes("text-base font-extrabold mb-1")
+            ui.label("These settings drive the top banner across all pages and calculate per-player payout amounts on podium brackets.").classes("text-xs opacity-75 mb-3")
+
+            admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
+            adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
+
+            with ui.grid().classes("w-full grid-cols-1 md:grid-cols-2 gap-4 mb-6"):
+                for gtype, title_lbl, accent in [
+                    ("Main", "Main Pool Settings", "border-blue-500/40"),
+                    ("2nd_Chance", "2nd Chance Pool Settings", "border-amber-500/40"),
+                ]:
+                    cfg = get_pool_config(supabase, gtype)
+                    with ui.card().classes(f"w-full p-4 border {accent} shadow-none"):
+                        ui.label(title_lbl).classes("text-sm font-extrabold mb-2")
+                        with ui.grid().classes("w-full grid-cols-2 gap-2 mb-2"):
+                            entry_in = ui.number("Entry Fee ($)", value=float(cfg.get("entry_fee") or 25), precision=2).props("dense outlined")
+                            purse_in = ui.number("Total Purse ($)", value=float(cfg.get("total_purse") or 0), precision=2).props("dense outlined")
+                            p1_in = ui.number("1st Place ($)", value=float(cfg.get("payout_1st") or 0), precision=2).props("dense outlined")
+                            p2_in = ui.number("2nd Place ($)", value=float(cfg.get("payout_2nd") or 0), precision=2).props("dense outlined")
+                            p3_in = ui.number("3rd Place ($)", value=float(cfg.get("payout_3rd") or 0), precision=2).props("dense outlined")
+                            admin_fee_in = ui.number("Admin/Hosting Fee ($/entry)", value=float(cfg.get("admin_fee_per_entry") or 0), precision=2).props("dense outlined")
+                        side_en_chk = ui.checkbox("Enable Weekly Side Challenges (Next Year — Admin Preview Only)", value=bool(cfg.get("side_challenges_enabled", False))).classes("text-xs font-bold mb-1")
+                        side_per_in = ui.number("Weekly Challenge Base ($/entry/wk)", value=float(cfg.get("side_challenge_per_entry") or 0), precision=2).props("dense outlined").classes("w-56 mb-2")
+                        prev_in = ui.input("Last Year's Losers Banner Line", value=cfg.get("prev_year_summary") or "").props("dense outlined").classes("w-full mb-3")
+
+                        def save_pool_setup(
+                            gt=gtype,
+                            e_box=entry_in,
+                            pu_box=purse_in,
+                            f1_box=p1_in,
+                            f2_box=p2_in,
+                            f3_box=p3_in,
+                            af_box=admin_fee_in,
+                            sc_chk=side_en_chk,
+                            sc_box=side_per_in,
+                            pr_box=prev_in,
+                        ):
+                            supabase.table("pool_settings").upsert({
+                                "game_type": gt,
+                                "entry_fee": float(e_box.value or 0),
+                                "total_purse": float(pu_box.value or 0),
+                                "payout_1st": float(f1_box.value or 0),
+                                "payout_2nd": float(f2_box.value or 0),
+                                "payout_3rd": float(f3_box.value or 0),
+                                "admin_fee_per_entry": float(af_box.value or 0),
+                                "side_challenges_enabled": bool(sc_chk.value),
+                                "side_challenge_per_entry": float(sc_box.value or 0),
+                                "prev_year_summary": (pr_box.value or "").strip(),
+                                "modified_by": f"{adm_email} (Admin)",
+                            }).execute()
+                            ui.notify(f"Saved {gt.replace('_', ' ')} pool settings!", type="positive")
+
+                        ui.button("Save Pool Settings", on_click=save_pool_setup, color="primary").props("dense").classes("font-bold")
+
+            ui.separator().classes("my-4")
+            ui.label("Weekly Side Challenges Framework (Admin Setup — Hidden from Players)").classes("text-base font-extrabold mb-1")
+            ui.label("Configure weekly regular-season side challenges (Weeks 1–18), carryover pools, and challenge winners for next year.").classes("text-xs opacity-75 mb-3")
+
+            with ui.row().classes("w-full items-center gap-3 mb-3 flex-wrap"):
+                ch_pool_sel = ui.select(["Main", "2nd_Chance"], value="Main", label="Pool").props("dense outlined").classes("w-40")
+                ch_week_sel = ui.select({w: f"Week {w}" for w in range(1, 19)}, value=1, label="Regular Season Week").props("dense outlined").classes("w-44")
+
+            @ui.refreshable
+            def side_challenge_editor():
+                gt = ch_pool_sel.value
+                wk = int(ch_week_sel.value)
+                enr_cnt = sum(1 for r in cache["regs"] if r.get("game_type") == gt and r.get("is_enrolled"))
+                cfg = get_pool_config(supabase, gt)
+                base_per = float(cfg.get("side_challenge_per_entry") or 1.0)
+                default_pot = round(enr_cnt * base_per, 2)
+
+                existing_rows = (
+                    supabase.table("weekly_challenges")
+                    .select("*")
+                    .eq("game_type", gt)
+                    .eq("week", wk)
+                    .execute()
+                    .data or []
+                )
+                row_data = next(iter(existing_rows), {})
+                prompt_in = ui.textarea(
+                    "Challenge Prompt / Tiebreaker Rule",
+                    value=row_data.get("prompt") or "",
+                    placeholder="e.g., Pick a team that loses by exactly 3 points (Week 18: lowest total points without going under).",
+                ).props("outlined rows=2").classes("w-full mb-2")
+
+                with ui.row().classes("w-full items-center gap-3 flex-wrap mb-2"):
+                    pot_in = ui.number("Week Pot ($)", value=float(row_data.get("pot_amount") if row_data.get("pot_amount") is not None else default_pot), precision=2).props("dense outlined").classes("w-40")
+                    carry_in = ui.number("Carryover From Prior Wk ($)", value=float(row_data.get("carryover_in") or 0), precision=2).props("dense outlined").classes("w-48")
+                    rolled_chk = ui.checkbox("No Winner — Roll Pot to Next Week", value=bool(row_data.get("rolled_over", False))).classes("text-xs font-bold")
+
+                user_opts = {"": "— None / Unresolved —"} | {
+                    str(u["id"]): f"{u.get('username') or 'Player'} ({u.get('email') or ''})"
+                    for u in sorted(cache["users"], key=lambda x: (x.get("username") or "").lower())
+                }
+                win_sel = ui.select(user_opts, value=str(row_data.get("winner_user_id") or ""), label="Challenge Winner (Optional)").props("dense outlined").classes("w-full max-w-md mb-3")
+
+                def save_weekly_challenge():
+                    supabase.table("weekly_challenges").upsert({
+                        "game_type": gt,
+                        "week": wk,
+                        "prompt": (prompt_in.value or "").strip(),
+                        "pot_amount": float(pot_in.value or 0),
+                        "carryover_in": float(carry_in.value or 0),
+                        "rolled_over": bool(rolled_chk.value),
+                        "winner_user_id": win_sel.value if win_sel.value else None,
+                        "modified_by": f"{adm_email} (Admin)",
+                    }).execute()
+                    ui.notify(f"Saved {gt.replace('_', ' ')} Week {wk} challenge!", type="positive")
+
+                ui.button("Save Weekly Challenge", on_click=save_weekly_challenge, color="primary").props("dense").classes("font-bold")
+
+            ch_pool_sel.on_value_change(lambda: side_challenge_editor.refresh())
+            ch_week_sel.on_value_change(lambda: side_challenge_editor.refresh())
+            side_challenge_editor()
+        # ================================================================
+        # TAB 6: USER MANAGEMENT (WITH INLINE MASQUERADE BUTTON)
         # ================================================================
         with ui.tab_panel(t_users).classes("px-0"):
             init_pool = jump_pool if jump_pool in ["Main", "2nd_Chance"] else "Main"
