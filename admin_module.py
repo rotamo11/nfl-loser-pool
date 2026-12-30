@@ -1417,8 +1417,9 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 prompt_in = ui.textarea(
                     "Challenge Prompt / Tiebreaker Rule",
                     value=row_data.get("prompt") or "",
-                    placeholder="e.g., Pick a team that loses by exactly 3 points (Week 18: lowest total points without going under).",
-                ).props("outlined rows=2").classes("w-full mb-2")
+                ).props(
+                    'outlined rows=2 placeholder="e.g., Pick a team that loses by exactly 3 points (Week 18: lowest total points without going under)."'
+                ).classes("w-full mb-2")
 
                 with ui.row().classes("w-full items-center gap-3 flex-wrap mb-2"):
                     pot_in = ui.number("Week Pot ($)", value=float(row_data.get("pot_amount") if row_data.get("pot_amount") is not None else default_pot), precision=2).props("dense outlined").classes("w-40")
