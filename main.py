@@ -58,15 +58,15 @@ def auto_finalize_started_games():
     if not started_teams:
         return
 
-conf_rows = (
-    supabase.table("user_picks")
-    .select("id, team_picked")
-    .eq("season", CURRENT_SEASON)
-    .eq("week", current_week)
-    .eq("pick_state", "Confirmed")
-    .execute()
-    .data or []
-)
+    conf_rows = (
+        supabase.table("user_picks")
+        .select("id, team_picked")
+        .eq("season", CURRENT_SEASON)
+        .eq("week", current_week)
+        .eq("pick_state", "Confirmed")
+        .execute()
+        .data or []
+    )
     lock_ids = [
         p["id"] for p in conf_rows
         if (p.get("team_picked") or "").replace("_SO", "").upper().strip() in started_teams
