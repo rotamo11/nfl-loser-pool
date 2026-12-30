@@ -110,14 +110,15 @@ def run_deadline_lock_job():
             if not bye_already_used:
                 new_row = {
                     "user_id": uid,
+                    "season": CURRENT_SEASON,
                     "game_type": gtype,
                     "week": current_week,
                     "team_picked": "BYE",
                     "pick_state": "Finalized",
                     "submitted_by": cron_actor,
                     "submitted_at": now_iso,
-                    "updated_by": cron_actor,
-                    "updated_at": now_iso,
+                    "modified_by": cron_actor,
+                    "modified": now_iso,
                 }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
@@ -131,14 +132,15 @@ def run_deadline_lock_job():
             if next_default:
                 new_row = {
                     "user_id": uid,
+                    "season": CURRENT_SEASON,
                     "game_type": gtype,
                     "week": current_week,
                     "team_picked": next_default,
                     "pick_state": "Finalized",
                     "submitted_by": cron_actor,
                     "submitted_at": now_iso,
-                    "updated_by": cron_actor,
-                    "updated_at": now_iso,
+                    "modified_by": cron_actor,
+                    "modified": now_iso,
                 }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
@@ -148,14 +150,15 @@ def run_deadline_lock_job():
             else:
                 new_row = {
                     "user_id": uid,
+                    "season": CURRENT_SEASON,
                     "game_type": gtype,
                     "week": current_week,
                     "team_picked": "NO_PICK",
                     "pick_state": "Incorrect",
                     "submitted_by": cron_actor,
                     "submitted_at": now_iso,
-                    "updated_by": cron_actor,
-                    "updated_at": now_iso,
+                    "modified_by": cron_actor,
+                    "modified": now_iso,
                 }
                 supabase.table("user_picks").insert(new_row).execute()
                 user_pool_picks.append(new_row)
