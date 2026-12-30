@@ -1419,16 +1419,19 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
                     def save_weekly_challenge():
                         chosen_win = win_sel.value if (win_sel.value and win_sel.value != "__NONE__") else None
-                        supabase.table("weekly_challenges").upsert({
-                            "game_type": gt,
-                            "week": wk,
-                            "prompt": (prompt_in.value or "").strip(),
-                            "pot_amount": float(pot_in.value or 0),
-                            "carryover_in": float(carry_in.value or 0),
-                            "rolled_over": bool(rolled_chk.value),
-                            "winner_user_id": chosen_win,
-                            "modified_by": f"{adm_email} (Admin)",
-                        }).execute()
+                        supabase.table("weekly_challenges").upsert(
+                            {
+                                "game_type": gt,
+                                "week": wk,
+                                "prompt": (prompt_in.value or "").strip(),
+                                "pot_amount": float(pot_in.value or 0),
+                                "carryover_in": float(carry_in.value or 0),
+                                "rolled_over": bool(rolled_chk.value),
+                                "winner_user_id": chosen_win,
+                                "modified_by": f"{adm_email} (Admin)",
+                            },
+                            on_conflict="game_type,week",
+                        ).execute()
                         ui.notify(f"Saved {gt.replace('_', ' ')} Week {wk} challenge!", type="positive")
 
                     ui.button("Save Weekly Challenge", on_click=save_weekly_challenge, color="primary").props("dense").classes("font-bold")
@@ -1439,8 +1442,6 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             ch_week_sel.on_value_change(lambda: side_challenge_editor.refresh())
             side_challenge_editor()
 
-            refresh_hooks["roster"] = roster_list.refresh
-            roster_list()
         # ================================================================
         # TAB 6: USER MANAGEMENT (WITH INLINE MASQUERADE BUTTON)
         # ================================================================
@@ -1695,3 +1696,6 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     on_click=enroll_player_now,
                                     color="primary",
                                 ).props("size=sm unelevated").classes("font-bold shrink-0")
+
+            refresh_hooks["roster"] = roster_list.refresh
+            roster_list()
