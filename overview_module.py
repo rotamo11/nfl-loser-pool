@@ -3,11 +3,13 @@ import asyncio
 from nicegui import ui, app, run
 from picks_module import get_current_nfl_week, get_week_label, get_logo_url
 from tiebreaker_helper import (
+    CURRENT_SEASON,
     BRACKET_DISPLAY_ORDER,
+    get_available_seasons,
     is_actively_picking,
     is_podium_loser,
     get_pool_settings_map,
-    get_podium_payout_amount,
+    compute_reg_payout,
     fmt_money,
 )
 
@@ -24,14 +26,24 @@ def get_week_full_label(w: int) -> str:
 async def render_overview_view(supabase, user, pool_slug: str):
     current_week = get_current_nfl_week()
     current_user_id = str(user.id)
+    seasons_list = await run.io_bound(get_available_seasons, supabase)
+    selected_season = CURRENT_SEASON
 
-    users, regs, all_picks, settings_map = await asyncio.gather(
+    users, regs, all_picks, settings_map, sched_rows = await asyncio.gather(
         run.io_bound(lambda: supabase.table("users").select("id, username, first_name, last_name").execute().data or []),
-        run.io_bound(lambda: supabase.table("tournament_registrations").select("user_id, game_type, is_enrolled, bracket_status").eq("game_type", pool_slug).eq("is_enrolled", True).execute().data or []),
-        run.io_bound(lambda: supabase.table("user_picks").select("user_id, week, team_picked, pick_state").eq("game_type", pool_slug).execute().data or []),
-        run.io_bound(lambda: get_pool_settings_map(supabase)),
+        run.io_bound(lambda: supabase.table("tournament_registrations").select("user_id, game_type, season, is_enrolled, bracket_status, payout_won").eq("game_type", pool_slug).eq("season", selected_season).eq("is_enrolled", True).execute().data or []),
+        run.io_bound(lambda: supabase.table("user_picks").select("user_id, week, season, team_picked, pick_state").eq("game_type", pool_slug).eq("season", selected_season).execute().data or []),
+        run.io_bound(lambda: get_pool_settings_map(supabase, selected_season)),
+        run.io_bound(lambda: supabase.table("nfl_schedule").select("id, week").eq("season", selected_season).execute().data or []),
     )
     pool_cfg = settings_map.get(pool_slug, {})
+    season_state = {
+        "season": selected_season,
+        "regs": regs,
+        "picks": all_picks,
+        "pool_cfg": pool_cfg,
+        "sched": sched_rows,
+    }
 
     user_map = {}
     for u in users:
@@ -119,16 +131,24 @@ async def render_overview_view(supabase, user, pool_slug: str):
     is_masquerading = bool(app.storage.user.get("masquerade_uid"))
     is_adm = False if is_masquerading else bool(app.storage.user.get("is_admin_cached", False))
 
+    season_opts = {s: f"{s} (current)" if s == CURRENT_SEASON else str(s) for s in seasons_list}
     week_opts = {
         w: f"{get_week_full_label(w)} (current)" if w == current_week else get_week_full_label(w)
         for w in visible_weeks
     }
     with ui.row().classes("w-full items-center justify-between gap-2 mb-3 flex-wrap"):
-        dist_week_select = ui.select(
-            week_opts,
-            value=end_week, # TEMP TEST: to see all weeks when testing, change this to: value=max(start_week, current_week),
-            label="Select Week (Wed-Tue)",
-        ).props("dense outlined").classes("w-52")
+        with ui.row().classes("items-center gap-2 flex-wrap"):
+            dist_week_select = ui.select(
+                week_opts,
+                value=end_week,
+                label="Select Week (Wed-Tue)",
+            ).props("dense outlined").classes("w-52")
+
+            season_select = ui.select(
+                season_opts,
+                value=CURRENT_SEASON,
+                label="Season",
+            ).props("dense outlined").classes("w-40")
 
         if is_adm:
             def on_admin_reveal_toggle(e):
@@ -140,6 +160,48 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 value=bool(app.storage.user.get("admin_reveal_override", False)),
                 on_change=on_admin_reveal_toggle,
             ).classes("text-xs font-bold")
+
+    def on_season_change(e):
+        new_s = int(e.value)
+        season_state["season"] = new_s
+        season_state["regs"] = (
+            supabase.table("tournament_registrations")
+            .select("user_id, game_type, season, is_enrolled, bracket_status, payout_won")
+            .eq("game_type", pool_slug)
+            .eq("season", new_s)
+            .eq("is_enrolled", True)
+            .execute()
+            .data or []
+        )
+        season_state["picks"] = (
+            supabase.table("user_picks")
+            .select("user_id, week, season, team_picked, pick_state")
+            .eq("game_type", pool_slug)
+            .eq("season", new_s)
+            .execute()
+            .data or []
+        )
+        season_state["pool_cfg"] = get_pool_settings_map(supabase, new_s).get(pool_slug, {})
+        season_state["sched"] = (
+            supabase.table("nfl_schedule")
+            .select("id, week")
+            .eq("season", new_s)
+            .execute()
+            .data or []
+        )
+        max_hist_wk = max([int(p["week"]) for p in season_state["picks"]] + [start_week])
+        new_end_wk = max(start_week, current_week) if new_s == CURRENT_SEASON else max(start_week, max_hist_wk)
+        new_vis = list(range(start_week, new_end_wk + 1))
+        dist_week_select.options = {
+            w: f"{get_week_full_label(w)} (current)" if (new_s == CURRENT_SEASON and w == current_week) else get_week_full_label(w)
+            for w in new_vis
+        }
+        dist_week_select.value = new_end_wk
+        dist_week_select.update()
+        overview_body.refresh()
+        scroll_active_brackets_right()
+
+    season_select.on_value_change(on_season_change)
 
     if not is_viewer_enrolled:
         ui.label(
@@ -167,6 +229,30 @@ async def render_overview_view(supabase, user, pool_slug: str):
     def overview_body():
         target_w = dist_week_select.value
         admin_override = bool(app.storage.user.get("admin_reveal_override", False))
+
+        active_season = season_state["season"]
+        is_past_season = (active_season < CURRENT_SEASON)
+        regs = season_state["regs"]
+        all_picks = season_state["picks"]
+        pool_cfg = season_state["pool_cfg"]
+
+        enrolled_uid_set = {str(r["user_id"]) for r in regs}
+        picks_by_user = {}
+        team_week_outcomes = {}
+        for p in all_picks:
+            uid = str(p["user_id"])
+            w = int(p["week"])
+            state = p.get("pick_state")
+            picks_by_user.setdefault(uid, {}).setdefault(w, []).append(p)
+            clean_t = p["team_picked"].replace("_SO", "").strip().upper()
+            if state in ["Correct", "Incorrect"]:
+                team_week_outcomes[(w, clean_t)] = state
+
+        if is_past_season:
+            max_hist_wk = max([int(p["week"]) for p in all_picks] + [start_week])
+            visible_weeks = list(range(start_week, max(start_week, max_hist_wk) + 1))
+        else:
+            visible_weeks = list(range(start_week, max(start_week, current_week) + 1))
 
         # --- POOL-SPECIFIC COLOR-BRANDED WEEKLY SUMMARY ---
         wk_title = get_week_full_label(target_w)
@@ -233,7 +319,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
         with ui.card().classes(f"w-full p-3 mb-4 border {dist_border} shadow-none"):
             ui.label(f"{get_week_full_label(target_w)} Pick Distribution").classes("text-sm font-extrabold mb-1")
 
-            week_passed = (target_w < current_week)
+            week_passed = is_past_season or (target_w < current_week)
             viewer_locked = (target_w in viewer_finalized_weeks)
             all_locked = (target_w in fully_finalized_weeks)
 
@@ -358,7 +444,8 @@ async def render_overview_view(supabase, user, pool_slug: str):
                                     continue
 
                                 can_reveal = (
-                                    (w < current_week)
+                                    is_past_season
+                                    or (w < current_week)
                                     or is_own_row
                                     or (w in viewer_finalized_weeks)
                                     or (w in fully_finalized_weeks)
@@ -395,10 +482,16 @@ async def render_overview_view(supabase, user, pool_slug: str):
         for r in regs:
             uid = str(r["user_id"])
             info = user_map.get(uid, {"username": "Unknown", "full_name": ""})
-            player_obj = {"uid": uid, "username": info["username"], "full_name": info["full_name"]}
             status = r.get("bracket_status") or "Loser Bracket"
             if status == "Winner Bracket" and pool_slug == "2nd_Chance":
                 status = "Eliminated"
+            player_obj = {
+                "uid": uid,
+                "username": info["username"],
+                "full_name": info["full_name"],
+                "bracket_status": status,
+                "payout_won": r.get("payout_won"),
+            }
             grouped_players.setdefault(status, []).append(player_obj)
 
         for status_label, badge_clr in BRACKET_DISPLAY_ORDER:
@@ -409,7 +502,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 continue
             display_hdr = status_label
             if is_podium_loser(status_label):
-                amt = get_podium_payout_amount(status_label, pool_cfg)
+                amt = compute_reg_payout(plist[0], pool_cfg)
                 if amt > 0:
                     display_hdr = f"{status_label} - {fmt_money(amt)}"
             elif status_label == "Loser Bracket":
