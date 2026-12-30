@@ -2,6 +2,8 @@ import os
 import datetime
 from zoneinfo import ZoneInfo
 from supabase import create_client, Client
+from background_cron_reminders import get_current_nfl_week, get_required_picks, resolve_week_default_teams
+from tiebreaker_helper import CURRENT_SEASON, is_actively_picking, recalculate_pool_brackets
 
 ET_ZONE = ZoneInfo("America/New_York")
 SEASON_START_WEDNESDAY = datetime.datetime(2026, 9, 9, 0, 0, 0, tzinfo=ET_ZONE)
@@ -28,10 +30,11 @@ def run_deadline_lock_job():
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     cron_actor = "System (Deadline Process)"
 
-    # 1. Upgrade all 'Confirmed' picks for the current week to 'Finalized'
+    # 1. Finalize all 'Confirmed' picks for the current week in CURRENT_SEASON
     confirmed_picks = (
         supabase.table("user_picks")
         .select("id")
+        .eq("season", CURRENT_SEASON)
         .eq("week", current_week)
         .eq("pick_state", "Confirmed")
         .execute()
@@ -40,29 +43,37 @@ def run_deadline_lock_job():
     for p in confirmed_picks:
         supabase.table("user_picks").update({
             "pick_state": "Finalized",
-            "updated_by": cron_actor,
-            "updated_at": now_iso,
+            "modified_by": cron_actor,
+            "modified": now_iso,
         }).eq("id", p["id"]).execute()
 
-    from tiebreaker_helper import is_actively_picking
-
-    # 2. Fetch active players, full pick history, schedule, and week default team
+    # 2. Fetch active players, full pick history, schedule, and week default team for CURRENT_SEASON
     raw_regs = (
         supabase.table("tournament_registrations")
         .select("id, user_id, game_type, is_enrolled, bracket_status")
+        .eq("season", CURRENT_SEASON)
         .eq("is_enrolled", True)
         .execute()
         .data or []
     )
     regs = [r for r in raw_regs if is_actively_picking(r.get("bracket_status"))]
 
-    all_picks = supabase.table("user_picks").select(
-        "id, user_id, game_type, week, team_picked, pick_state"
-    ).execute().data or []
+    all_picks = (
+        supabase.table("user_picks")
+        .select("id, user_id, game_type, week, team_picked, pick_state")
+        .eq("season", CURRENT_SEASON)
+        .execute()
+        .data or []
+    )
 
-    from background_cron_reminders import resolve_week_default_teams
-
-    matches = supabase.table("nfl_schedule").select("id").eq("week", current_week).execute().data or []
+    matches = (
+        supabase.table("nfl_schedule")
+        .select("id")
+        .eq("season", CURRENT_SEASON)
+        .eq("week", current_week)
+        .execute()
+        .data or []
+    )
     required_count = get_required_picks(current_week, len(matches))
     default_teams, _ = resolve_week_default_teams(supabase, current_week, required_count)
     for idx_sl, tm in enumerate(default_teams, start=1):
@@ -155,7 +166,7 @@ def run_deadline_lock_job():
     from tiebreaker_helper import recalculate_pool_brackets
     from admin_module import purge_future_picks_for_eliminated
 
-    week_sched = supabase.table("nfl_schedule").select("*").eq("week", current_week).execute().data or []
+    week_sched = supabase.table("nfl_schedule").select("*").eq("season", CURRENT_SEASON).eq("week", current_week).execute().data or []
     recalculate_pool_brackets(supabase, "Main", current_week, raw_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
     recalculate_pool_brackets(supabase, "2nd_Chance", current_week, raw_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
 
