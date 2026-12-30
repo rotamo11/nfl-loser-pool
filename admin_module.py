@@ -11,7 +11,9 @@ from nicegui import ui, app, run
 from picks_module import get_current_nfl_week, get_week_label, get_logo_url
 from enrollment_helper import ET_ZONE, get_open_registration_pools
 from tiebreaker_helper import (
+    CURRENT_SEASON,
     ALL_BRACKET_STATUSES,
+    get_available_seasons,
     is_actively_picking,
     is_podium_loser,
     recalculate_pool_brackets,
@@ -321,14 +323,15 @@ async def render_admin_view(supabase, user, on_badge_change=None):
     current_week = get_current_nfl_week()
     ui.label("Admin Control Console").classes("text-xl font-black")
 
-    users_data, regs_data, picks_data, sched_data, pending_data = await asyncio.gather(
+    users_data, all_regs_data, picks_data, sched_data, pending_data = await asyncio.gather(
         run.io_bound(lambda: supabase.table("users").select("*").execute().data or []),
         run.io_bound(lambda: supabase.table("tournament_registrations").select("*").execute().data or []),
-        run.io_bound(lambda: supabase.table("user_picks").select("*").execute().data or []),
-        run.io_bound(lambda: supabase.table("nfl_schedule").select("*").execute().data or []),
+        run.io_bound(lambda: supabase.table("user_picks").select("*").eq("season", CURRENT_SEASON).execute().data or []),
+        run.io_bound(lambda: supabase.table("nfl_schedule").select("*").eq("season", CURRENT_SEASON).execute().data or []),
         run.io_bound(lambda: supabase.table("enrollment_requests").select("id").eq("status", "Pending").execute().data or []),
     )
-    cache = {"users": users_data, "regs": regs_data, "picks": picks_data, "sched": sched_data}
+    regs_data = [r for r in all_regs_data if int(r.get("season") or CURRENT_SEASON) == CURRENT_SEASON]
+    cache = {"users": users_data, "regs": regs_data, "all_regs": all_regs_data, "picks": picks_data, "sched": sched_data}
     refresh_hooks = {}
     init_pending_cnt = len(pending_data)
 
@@ -951,7 +954,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             with ui.grid().classes("w-full grid-cols-1 md:grid-cols-3 gap-4 items-stretch"):
                 with ui.card().classes("w-full h-full flex flex-col justify-between p-4 border border-slate-300 dark:border-slate-700 shadow-none"):
                     ui.label("Upload Picks CSV").classes("text-base font-extrabold mb-1")
-                    ui.label("Columns: game_type, email, week, team_picked, pick_state").classes("text-xs opacity-75 mb-3")
+                    ui.label("Columns: season (opt), game_type, email, week, team_picked, pick_state, bracket_status (opt), money_won (opt)").classes("text-xs opacity-75 mb-3")
                     picks_lbl = ui.label("Ready").classes("text-xs font-bold text-blue-600 dark:text-blue-400 mt-2")
 
                     async def on_picks_csv(e):
@@ -967,57 +970,92 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 reader.fieldnames = [h.strip().lower() for h in (reader.fieldnames or [])]
                                 email_map = {u["email"].strip().lower(): str(u["id"]) for u in cache["users"] if u.get("email")}
                                 reg_status_map = {
-                                    (str(r["user_id"]), r["game_type"]): r
-                                    for r in cache["regs"]
+                                    (str(r["user_id"]), int(r.get("season") or CURRENT_SEASON), r["game_type"]): r
+                                    for r in cache["all_regs"]
                                 }
                                 games_per_wk = {}
                                 for s in cache["sched"]:
                                     games_per_wk[int(s["week"])] = games_per_wk.get(int(s["week"]), 0) + 1
 
+                                all_db_picks = supabase.table("user_picks").select("user_id, season, game_type, week, team_picked").execute().data or []
                                 existing_keys = set()
                                 slot_counts = {}
-                                for p in cache["picks"]:
+                                for p in all_db_picks:
                                     k_uid = str(p["user_id"])
+                                    k_s = int(p.get("season") or CURRENT_SEASON)
                                     k_gt = p["game_type"]
                                     k_wk = int(p["week"])
                                     k_tm = (p["team_picked"] or "").strip().upper()
-                                    existing_keys.add((k_uid, k_gt, k_wk, k_tm))
-                                    slot_counts[(k_uid, k_gt, k_wk)] = slot_counts.get((k_uid, k_gt, k_wk), 0) + 1
+                                    existing_keys.add((k_uid, k_s, k_gt, k_wk, k_tm))
+                                    slot_counts[(k_uid, k_s, k_gt, k_wk)] = slot_counts.get((k_uid, k_s, k_gt, k_wk), 0) + 1
 
                                 now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                 ins, rejected = [], []
                                 for row_idx, row in enumerate(reader, start=2):
                                     raw_em = (row.get("email") or "").strip().lower()
                                     uid = email_map.get(raw_em)
+                                    raw_s = (row.get("season") or "").strip()
+                                    wk_season = int(raw_s) if raw_s else CURRENT_SEASON
                                     gtype = "2nd_Chance" if (row.get("game_type") or "").strip().lower() in ["2nd_chance", "2nd chance", "2ndchance"] else "Main"
                                     wk = int(str(row["week"]).strip())
                                     tm = str(row["team_picked"]).strip().upper()
                                     st = (row.get("pick_state") or "Finalized").strip()
+                                    opt_b_status = (row.get("bracket_status") or "").strip()
+                                    raw_money = (row.get("money_won") or "").replace("$", "").replace(",", "").strip()
+                                    opt_payout = float(raw_money) if raw_money else None
 
                                     if not uid:
-                                        rejected.append(f"Row {row_idx} ({raw_em or 'no email'} - Wk {wk} {tm}): Email not found.")
+                                        rejected.append(f"Row {row_idx} ({raw_em or 'no email'} - {wk_season} Wk {wk} {tm}): Email not found.")
                                         continue
-                                    reg_row = reg_status_map.get((uid, gtype))
-                                    if not reg_row or not reg_row.get("is_enrolled"):
-                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Player is not enrolled in {gtype}.")
-                                        continue
-                                    if reg_row.get("bracket_status") == "Eliminated":
-                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Player is already Eliminated in {gtype}.")
-                                        continue
-                                    if (uid, gtype, wk, tm) in existing_keys:
-                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Duplicate pick already exists.")
+
+                                    reg_row = reg_status_map.get((uid, wk_season, gtype))
+                                    if wk_season < CURRENT_SEASON:
+                                        # Auto-create or update historical registration row
+                                        if not reg_row:
+                                            new_reg_payload = {
+                                                "user_id": uid,
+                                                "season": wk_season,
+                                                "game_type": gtype,
+                                                "is_enrolled": True,
+                                                "is_paid": True,
+                                                "bracket_status": opt_b_status if opt_b_status in ALL_BRACKET_STATUSES else "Eliminated",
+                                                "payout_won": opt_payout,
+                                            }
+                                            ins_reg = supabase.table("tournament_registrations").insert(new_reg_payload).execute().data or []
+                                            reg_row = next(iter(ins_reg), new_reg_payload)
+                                            reg_status_map[(uid, wk_season, gtype)] = reg_row
+                                        elif opt_b_status in ALL_BRACKET_STATUSES or opt_payout is not None:
+                                            upd_reg = {}
+                                            if opt_b_status in ALL_BRACKET_STATUSES:
+                                                upd_reg["bracket_status"] = opt_b_status
+                                            if opt_payout is not None:
+                                                upd_reg["payout_won"] = opt_payout
+                                            if upd_reg and reg_row.get("id"):
+                                                supabase.table("tournament_registrations").update(upd_reg).eq("id", reg_row["id"]).execute()
+                                                reg_row.update(upd_reg)
+                                    else:
+                                        if not reg_row or not reg_row.get("is_enrolled"):
+                                            rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Player is not enrolled in {gtype}.")
+                                            continue
+                                        if reg_row.get("bracket_status") == "Eliminated":
+                                            rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Player is already Eliminated in {gtype}.")
+                                            continue
+
+                                    if (uid, wk_season, gtype, wk, tm) in existing_keys:
+                                        rejected.append(f"Row {row_idx} ({raw_em} - {wk_season} {gtype} Wk {wk} {tm}): Duplicate pick already exists.")
                                         continue
 
                                     req_cnt = 1 if wk <= 14 else (2 if wk <= 18 else max(1, games_per_wk.get(wk, 1)))
-                                    cur_cnt = slot_counts.get((uid, gtype, wk), 0)
+                                    cur_cnt = slot_counts.get((uid, wk_season, gtype, wk), 0)
                                     if cur_cnt >= req_cnt:
-                                        rejected.append(f"Row {row_idx} ({raw_em} - {gtype} Wk {wk} {tm}): Already has {cur_cnt}/{req_cnt} required pick(s).")
+                                        rejected.append(f"Row {row_idx} ({raw_em} - {wk_season} {gtype} Wk {wk} {tm}): Already has {cur_cnt}/{req_cnt} required pick(s).")
                                         continue
 
-                                    existing_keys.add((uid, gtype, wk, tm))
-                                    slot_counts[(uid, gtype, wk)] = cur_cnt + 1
+                                    existing_keys.add((uid, wk_season, gtype, wk, tm))
+                                    slot_counts[(uid, wk_season, gtype, wk)] = cur_cnt + 1
                                     ins.append({
                                         "user_id": uid,
+                                        "season": wk_season,
                                         "game_type": gtype,
                                         "week": wk,
                                         "team_picked": tm,
@@ -1029,7 +1067,9 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     })
                                 if ins:
                                     supabase.table("user_picks").insert(ins).execute()
-                                cache["picks"] = supabase.table("user_picks").select("*").execute().data or []
+                                cache["all_regs"] = supabase.table("tournament_registrations").select("*").execute().data or []
+                                cache["regs"] = [r for r in cache["all_regs"] if int(r.get("season") or CURRENT_SEASON) == CURRENT_SEASON]
+                                cache["picks"] = supabase.table("user_picks").select("*").eq("season", CURRENT_SEASON).execute().data or []
                                 return f"Imported {len(ins)} picks ({len(rejected)} rejected).", rejected
 
                             summary_txt, rejected_list = await run.io_bound(run_imp)
@@ -1445,7 +1485,10 @@ async def render_admin_view(supabase, user, on_badge_change=None):
         # ================================================================
         with ui.tab_panel(t_users).classes("px-0"):
             init_pool = jump_pool if jump_pool in ["Main", "2nd_Chance"] else "Main"
+            avail_seasons = sorted({CURRENT_SEASON} | {int(r.get("season") or CURRENT_SEASON) for r in cache["all_regs"]}, reverse=True)
+            season_filter_opts = {s: f"{s} (current)" if s == CURRENT_SEASON else str(s) for s in avail_seasons}
             with ui.row().classes("w-full items-center gap-3 mb-3 flex-wrap"):
+                season_filter = ui.select(season_filter_opts, value=CURRENT_SEASON, label="Season").classes("w-40")
                 pool_filter = ui.select(["Main", "2nd_Chance"], value=init_pool, label="Pool").classes("w-36")
                 enroll_filter = ui.select(["All", "Enrolled", "Not Enrolled"], value="All", label="Enrollment").classes("w-36")
                 paid_filter = ui.select(["All", "Paid", "Not Paid"], value="All", label="Payment").classes("w-36")
@@ -1462,6 +1505,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 bracket_filter.update()
                 roster_list.refresh()
 
+            season_filter.on_value_change(lambda: roster_list.refresh())
             pool_filter.on_value_change(on_pool_change)
             enroll_filter.on_value_change(lambda: roster_list.refresh())
             paid_filter.on_value_change(lambda: roster_list.refresh())
@@ -1470,8 +1514,13 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
             @ui.refreshable
             def roster_list():
+                sel_season = int(season_filter.value or CURRENT_SEASON)
                 users = sorted(cache["users"], key=lambda u: (u.get("username") or "").lower())
-                reg_by_uid = {str(r["user_id"]): r for r in cache["regs"] if r.get("game_type") == pool_filter.value}
+                reg_by_uid = {
+                    str(r["user_id"]): r
+                    for r in cache["all_regs"]
+                    if r.get("game_type") == pool_filter.value and int(r.get("season") or CURRENT_SEASON) == sel_season
+                }
                 base_statuses = list(ALL_BRACKET_STATUSES) if ALL_BRACKET_STATUSES else ["Loser Bracket", "Winner Bracket", "Eliminated"]
                 status_opts = [s for s in base_statuses if s != "Winner Bracket"] if pool_filter.value == "2nd_Chance" else base_statuses
                 if "Loser Bracket" not in status_opts:
