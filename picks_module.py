@@ -4,14 +4,7 @@ import datetime
 from zoneinfo import ZoneInfo
 from nicegui import ui, app, run
 from enrollment_helper import get_open_registration_pools, notify_admins_of_join_request
-from tiebreaker_helper import (
-    is_actively_picking,
-    is_podium_loser,
-    get_pool_settings_map,
-    get_podium_payout_amount,
-    get_podium_place_phrase,
-    fmt_money,
-)
+from tiebreaker_helper import CURRENT_SEASON, is_actively_picking, is_podium_loser, get_pool_settings_map, get_podium_payout_amount, get_podium_place_phrase, fmt_money
 
 ET_ZONE = ZoneInfo("America/New_York")
 SEASON_START_WEDNESDAY = datetime.datetime(2026, 9, 9, 0, 0, 0, tzinfo=ET_ZONE)
@@ -94,11 +87,10 @@ async def render_picks_view(supabase, user, pool_slug: str):
 
     u_res, pool_regs, initial_picks, all_matches = await asyncio.gather(
         run.io_bound(lambda: supabase.table("users").select("username, first_name, last_name, email, cell_phone").eq("id", user_id).execute().data or []),
-        run.io_bound(lambda: supabase.table("tournament_registrations").select("*").eq("game_type", pool_slug).eq("is_enrolled", True).execute().data or []),
-        run.io_bound(lambda: supabase.table("user_picks").select("*").eq("user_id", user_id).eq("game_type", pool_slug).execute().data or []),
-        run.io_bound(lambda: supabase.table("nfl_schedule").select("*").execute().data or []),
+        run.io_bound(lambda: supabase.table("tournament_registrations").select("*").eq("game_type", pool_slug).eq("season", CURRENT_SEASON).eq("is_enrolled", True).execute().data or []),
+        run.io_bound(lambda: supabase.table("user_picks").select("*").eq("user_id", user_id).eq("game_type", pool_slug).eq("season", CURRENT_SEASON).execute().data or []),
+        run.io_bound(lambda: supabase.table("nfl_schedule").select("*").eq("season", CURRENT_SEASON).execute().data or []),
     )
-
     user_row = next(iter(u_res), {})
     current_user_name = (user_row.get("username") or "Player").strip()
     current_user_email = (user_row.get("email") or getattr(user, "email", "") or "unknown@user").strip().lower()
@@ -238,7 +230,7 @@ async def render_picks_view(supabase, user, pool_slug: str):
             all_picks = state_cache["picks"]
             state_cache["first_load"] = False
         else:
-            all_picks = supabase.table("user_picks").select("*").eq("user_id", user_id).eq("game_type", pool_slug).execute().data or []
+            all_picks = supabase.table("user_picks").select("*").eq("user_id", user_id).eq("game_type", pool_slug).eq("season", CURRENT_SEASON).execute().data or []
 
         render_history_rail(all_picks, all_matches, start_week)
 
