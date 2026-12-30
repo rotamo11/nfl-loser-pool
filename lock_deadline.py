@@ -155,11 +155,6 @@ def run_deadline_lock_job():
     from tiebreaker_helper import recalculate_pool_brackets
     from admin_module import purge_future_picks_for_eliminated
 
-    supabase.table("tournament_registrations").update({"bracket_status": "Eliminated"}).eq("bracket_status", "Eliminated This Week").execute()
-    for r in raw_regs:
-        if r.get("bracket_status") == "Eliminated This Week":
-            r["bracket_status"] = "Eliminated"
-
     week_sched = supabase.table("nfl_schedule").select("*").eq("week", current_week).execute().data or []
     recalculate_pool_brackets(supabase, "Main", current_week, raw_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
     recalculate_pool_brackets(supabase, "2nd_Chance", current_week, raw_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
