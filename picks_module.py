@@ -4,7 +4,14 @@ import datetime
 from zoneinfo import ZoneInfo
 from nicegui import ui, app, run
 from enrollment_helper import get_open_registration_pools, notify_admins_of_join_request
-from tiebreaker_helper import is_actively_picking
+from tiebreaker_helper import (
+    is_actively_picking,
+    is_podium_loser,
+    get_pool_settings_map,
+    get_podium_payout_amount,
+    get_podium_place_phrase,
+    fmt_money,
+)
 
 ET_ZONE = ZoneInfo("America/New_York")
 SEASON_START_WEDNESDAY = datetime.datetime(2026, 9, 9, 0, 0, 0, tzinfo=ET_ZONE)
@@ -186,8 +193,13 @@ async def render_picks_view(supabase, user, pool_slug: str):
 
     # Elimination / Winner / Status Pending Message Directing User to Standings Page
     if not is_actively_picking(current_status):
-        if "Winner" in current_status:
-            ui.label(f"🏆 Congratulations — {current_status}! Check out the Standings page to view the final podium.").classes("text-emerald-600 font-bold")
+        if is_podium_loser(current_status):
+            settings_map = await run.io_bound(lambda: get_pool_settings_map(supabase))
+            amt = get_podium_payout_amount(current_status, settings_map.get(pool_slug, {}))
+            place_txt = get_podium_place_phrase(current_status)
+            ui.label(
+                f"Congratulations — You placed {place_txt} for {fmt_money(amt)}! Check out the Standings page to view the final podium."
+            ).classes("text-emerald-600 font-bold")
         elif current_status == "Status Pending":
             ui.label(
                 "⏳ Status Pending: Your elimination status depends on the remaining games this week and potential tiebreakers. "
