@@ -15,7 +15,7 @@ from rules_module import render_rules_view
 from profile_module import render_profile_view
 from admin_module import render_admin_view, is_admin_user
 from enrollment_helper import get_open_registration_pools, notify_admins_of_join_request
-from tiebreaker_helper import is_actively_picking
+from tiebreaker_helper import is_actively_picking, is_podium_loser, get_pool_settings_map, fmt_money
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ.get("SUPABASE_KEY", "")
@@ -209,7 +209,7 @@ def get_pending_join_count() -> int:
         return 0
 
 def get_login_landing_defaults(uid: str) -> tuple[str, str]:
-    """Returns (preferred_pool, preferred_route) based on active/eliminated pool status."""
+    """Returns (preferred_pool, preferred_route) based on podium/active/eliminated pool status."""
     try:
         regs = (
             supabase.table("tournament_registrations")
@@ -223,8 +223,21 @@ def get_login_landing_defaults(uid: str) -> tuple[str, str]:
         main_reg = by_pool.get("Main")
         sc_reg = by_pool.get("2nd_Chance")
 
-        main_elim = bool(main_reg and not is_actively_picking(main_reg.get("bracket_status")))
-        sc_active = bool(sc_reg and is_actively_picking(sc_reg.get("bracket_status")))
+        main_st = main_reg.get("bracket_status") if main_reg else None
+        sc_st = sc_reg.get("bracket_status") if sc_reg else None
+
+        main_podium = bool(main_reg and is_podium_loser(main_st))
+        sc_podium = bool(sc_reg and is_podium_loser(sc_st))
+
+        if main_podium and sc_podium:
+            return "Main", "/"
+        if main_podium:
+            return "Main", "/"
+        if sc_podium:
+            return "2nd_Chance", "/"
+
+        main_elim = bool(main_reg and not is_actively_picking(main_st))
+        sc_active = bool(sc_reg and is_actively_picking(sc_st))
 
         if main_elim and sc_active:
             return "2nd_Chance", "/"
@@ -512,12 +525,17 @@ def spa_shell(subpath: str = ""):
                     "text-xs md:text-sm font-bold text-white px-3 md:px-5 py-1 md:py-1.5 rounded-full mt-1"
                 ).style(f"background-color: {pool_hex};")
 
-                if is_2nd:
-                    ui.label("26 Players: $650 Purse ($390 1st / $195 2nd / $65 3rd)").classes(f"text-xs md:text-base font-bold mt-1 {purse_cls}")
-                    ui.label("Last Year's Losers: D. Bobrow ($300) • M. Ellis ($150) • D. Tashima ($50)").classes(f"text-[11px] md:text-sm {text_muted}")
-                else:
-                    ui.label("74 Players | $1850 Purse ($1110 1st / $555 2nd / $185 3rd)").classes(f"text-xs md:text-base font-bold mt-1 {purse_cls}")
-                    ui.label("Last Year's Losers: S. King ($765) • A. Conley ($382.50) • B. Kazmierski ($127.50)").classes(f"text-[11px] md:text-sm {text_muted}")
+                s_map = get_pool_settings_map(supabase)
+                cfg = s_map["2nd_Chance"] if is_2nd else s_map["Main"]
+                p_cnt = int(cfg.get("player_count") or 0)
+                p1, p2, p3 = cfg.get("first_place_payout", 0), cfg.get("second_place_payout", 0), cfg.get("third_place_payout", 0)
+                total_purse = float(p1 or 0) + float(p2 or 0) + float(p3 or 0)
+                sep_char = ":" if is_2nd else " |"
+                ui.label(
+                    f"{p_cnt} Players{sep_char} {fmt_money(total_purse)} Purse ({fmt_money(p1)} 1st / {fmt_money(p2)} 2nd / {fmt_money(p3)} 3rd)"
+                ).classes(f"text-xs md:text-base font-bold mt-1 {purse_cls}")
+                if cfg.get("last_year_losers"):
+                    ui.label(f"Last Year's Losers: {cfg['last_year_losers']}").classes(f"text-[11px] md:text-sm {text_muted}")
 
             # 3. 50/50 Split Primary Pool Selector Bar
             def select_pool(target_pool: str):
