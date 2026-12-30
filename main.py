@@ -15,7 +15,7 @@ from rules_module import render_rules_view
 from profile_module import render_profile_view
 from admin_module import render_admin_view, is_admin_user
 from enrollment_helper import get_open_registration_pools, notify_admins_of_join_request
-from tiebreaker_helper import is_actively_picking, is_podium_loser, get_pool_settings_map, fmt_money
+from tiebreaker_helper import CURRENT_SEASON, is_actively_picking, is_podium_loser, get_pool_settings_map, fmt_money
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ.get("SUPABASE_KEY", "")
@@ -42,7 +42,7 @@ def auto_finalize_started_games():
     now_et = datetime.datetime.now(ET_ZONE)
     current_week = background_cron_reminders.get_current_nfl_week()
 
-    matches = supabase.table("nfl_schedule").select("away_team, home_team, kickoff_time").eq("week", current_week).execute().data or []
+    matches = supabase.table("nfl_schedule").select("away_team, home_team, kickoff_time").eq("season", CURRENT_SEASON).eq("week", current_week).execute().data or []
     started_teams = set()
     for m in matches:
         ko_raw = m.get("kickoff_time")
@@ -58,14 +58,15 @@ def auto_finalize_started_games():
     if not started_teams:
         return
 
-    conf_rows = (
-        supabase.table("user_picks")
-        .select("id, team_picked")
-        .eq("week", current_week)
-        .eq("pick_state", "Confirmed")
-        .execute()
-        .data or []
-    )
+conf_rows = (
+    supabase.table("user_picks")
+    .select("id, team_picked")
+    .eq("season", CURRENT_SEASON)
+    .eq("week", current_week)
+    .eq("pick_state", "Confirmed")
+    .execute()
+    .data or []
+)
     lock_ids = [
         p["id"] for p in conf_rows
         if (p.get("team_picked") or "").replace("_SO", "").upper().strip() in started_teams
@@ -215,6 +216,7 @@ def get_login_landing_defaults(uid: str) -> tuple[str, str]:
             supabase.table("tournament_registrations")
             .select("game_type, is_enrolled, bracket_status")
             .eq("user_id", str(uid))
+            .eq("season", CURRENT_SEASON)
             .execute()
             .data or []
         )
