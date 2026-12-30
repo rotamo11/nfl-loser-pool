@@ -2,7 +2,14 @@ import os
 import asyncio
 from nicegui import ui, app, run
 from picks_module import get_current_nfl_week, get_week_label, get_logo_url
-from tiebreaker_helper import BRACKET_DISPLAY_ORDER, is_actively_picking
+from tiebreaker_helper import (
+    BRACKET_DISPLAY_ORDER,
+    is_actively_picking,
+    is_podium_loser,
+    get_pool_settings_map,
+    get_podium_payout_amount,
+    fmt_money,
+)
 
 def get_week_col_header(w: int) -> str:
     if w <= 18:
@@ -18,11 +25,13 @@ async def render_overview_view(supabase, user, pool_slug: str):
     current_week = get_current_nfl_week()
     current_user_id = str(user.id)
 
-    users, regs, all_picks = await asyncio.gather(
+    users, regs, all_picks, settings_map = await asyncio.gather(
         run.io_bound(lambda: supabase.table("users").select("id, username, first_name, last_name").execute().data or []),
         run.io_bound(lambda: supabase.table("tournament_registrations").select("user_id, game_type, is_enrolled, bracket_status").eq("game_type", pool_slug).eq("is_enrolled", True).execute().data or []),
         run.io_bound(lambda: supabase.table("user_picks").select("user_id, week, team_picked, pick_state").eq("game_type", pool_slug).execute().data or []),
+        run.io_bound(lambda: get_pool_settings_map(supabase)),
     )
+    pool_cfg = settings_map.get(pool_slug, {})
 
     user_map = {}
     for u in users:
@@ -168,11 +177,11 @@ async def render_overview_view(supabase, user, pool_slug: str):
         )
 
         elim_statuses = {"Eliminated", "Eliminated This Week", "Status Pending"}
+        losers_det_wk = 0
         elim_this_wk = 0
         thresh = 1 if pool_slug == "2nd_Chance" else 2
         for r in regs:
-            if r.get("bracket_status") not in elim_statuses:
-                continue
+            st = r.get("bracket_status") or "Loser Bracket"
             uid = str(r["user_id"])
             u_wk_map = picks_by_user.get(uid, {})
             losses_up_to = sum(
@@ -183,12 +192,18 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 1 for w_idx, p_list in u_wk_map.items() if w_idx < target_w
                 for p in p_list if p.get("pick_state") == "Incorrect"
             )
-            if losses_before < thresh and losses_up_to >= thresh:
-                elim_this_wk += 1
+            if is_podium_loser(st):
+                last_active_wk = max(u_wk_map.keys(), default=0)
+                if (losses_before < thresh and losses_up_to >= thresh) or last_active_wk == target_w:
+                    losers_det_wk += 1
+            elif st in elim_statuses:
+                if losses_before < thresh and losses_up_to >= thresh:
+                    elim_this_wk += 1
 
         loser_cnt = sum(1 for r in regs if r.get("bracket_status") == "Loser Bracket")
         winner_cnt = sum(1 for r in regs if r.get("bracket_status") == "Winner Bracket")
-        elim_cnt = sum(1 for r in regs if r.get("bracket_status") in elim_statuses)
+        losers_det_cnt = sum(1 for r in regs if is_podium_loser(r.get("bracket_status")))
+        elim_cnt = sum(1 for r in regs if (r.get("bracket_status") in elim_statuses) or is_podium_loser(r.get("bracket_status")))
 
         picked_teams_wk = {
             p["team_picked"].replace("_SO", "").strip().upper()
@@ -207,11 +222,13 @@ async def render_overview_view(supabase, user, pool_slug: str):
         with ui.card().classes("w-full p-3.5 mb-3 text-white shadow-none").style(f"background-color: {brand_hex};"):
             ui.label(f"{wk_title} Summary - {pool_label} Pool - {summary_suffix}").classes("font-black text-sm md:text-base mb-1")
             ui.label(f"Wrong Picks This Week: {wrong_wk}").classes("text-xs font-bold")
+            if losers_det_wk > 0:
+                ui.label(f"Losers Determined This Week: {losers_det_wk}").classes("text-xs font-bold")
             ui.label(f"Players Eliminated This Week: {elim_this_wk}").classes("text-xs font-bold mb-1")
             if pool_slug == "2nd_Chance":
-                ui.label(f"Loser Bracket: {loser_cnt}  |  Eliminated: {elim_cnt}").classes("text-xs font-extrabold opacity-90")
+                ui.label(f"Loser Bracket: {loser_cnt}  |  Losers Determined: {losers_det_cnt}  |  Eliminated: {elim_cnt}").classes("text-xs font-extrabold opacity-90")
             else:
-                ui.label(f"Loser Bracket: {loser_cnt}  |  Winner Bracket: {winner_cnt}  |  Eliminated: {elim_cnt}").classes("text-xs font-extrabold opacity-90")
+                ui.label(f"Loser Bracket: {loser_cnt}  |  Winner Bracket: {winner_cnt}  |  Losers Determined: {losers_det_cnt}  |  Eliminated: {elim_cnt}").classes("text-xs font-extrabold opacity-90")
         
         dist_border = "border-amber-500/40" if pool_slug == "2nd_Chance" else "border-blue-500/40"
         with ui.card().classes(f"w-full p-3 mb-4 border {dist_border} shadow-none"):
@@ -293,11 +310,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
                 else:
                     week_col_widths[w] = "w-16 shrink-0"
 
-            scroll_marker = (
-                "active-bracket-scroll"
-                if section_title.startswith(("Loser Bracket", "Winner Bracket", "Tiebreaker for", "Eliminated This Week", "Status Pending"))
-                else ""
-            )
+            scroll_marker = "" if section_title.startswith("Eliminated (") else "active-bracket-scroll"
             with ui.element("div").classes(f"w-full overflow-x-auto border {border_cls} rounded-lg mb-4 {scroll_marker}"):
                 with ui.column().classes("min-w-max gap-0"):
                     with ui.row().classes(f"items-center py-2 px-2 {header_bg} border-b {border_cls} text-xs font-extrabold no-wrap gap-1"):
@@ -396,7 +409,11 @@ async def render_overview_view(supabase, user, pool_slug: str):
             if not plist:
                 continue
             display_hdr = status_label
-            if status_label == "Loser Bracket":
+            if is_podium_loser(status_label):
+                amt = get_podium_payout_amount(status_label, pool_cfg)
+                if amt > 0:
+                    display_hdr = f"{status_label} - {fmt_money(amt)}"
+            elif status_label == "Loser Bracket":
                 display_hdr = "Loser Bracket (0 Wrong)"
             elif status_label == "Winner Bracket":
                 display_hdr = "Winner Bracket (1 Wrong)"
