@@ -365,8 +365,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
             reg_tab_badge = ui.badge(str(init_pending_cnt), color="red").classes(
                 f"ml-1.5 text-[10px] font-black {'hidden' if init_pending_cnt == 0 else ''}"
             )
-        t_setup = ui.tab("Pool Setup")
         t_users = ui.tab("User Management")
+        t_setup = ui.tab("Pool Setup")
 
     initial_tab = t_users if jump_tab == "users" else t_results
     with ui.tab_panels(admin_tabs, value=initial_tab).classes("w-full bg-transparent"):
@@ -1331,129 +1331,6 @@ async def render_admin_view(supabase, user, on_badge_change=None):
 
                         ui.button("Save Window", on_click=save_window, color="primary").props("size=sm").classes("font-bold")
         # ================================================================
-        # TAB 5: POOL SETUP (PURSES, PAYOUTS & NEXT-YEAR SIDE CHALLENGES)
-        # ================================================================
-        with ui.tab_panel(t_setup).classes("px-0"):
-            ui.label("Pool Purse, Payouts & Header Configuration").classes("text-base font-extrabold mb-1")
-            ui.label("These settings drive the top banner across all pages and calculate per-player payout amounts on podium brackets.").classes("text-xs opacity-75 mb-3")
-
-            admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
-            adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
-
-            with ui.grid().classes("w-full grid-cols-1 md:grid-cols-2 gap-4 mb-6"):
-                for gtype, title_lbl, accent in [
-                    ("Main", "Main Pool Settings", "border-blue-500/40"),
-                    ("2nd_Chance", "2nd Chance Pool Settings", "border-amber-500/40"),
-                ]:
-                    cfg = get_pool_config(supabase, gtype)
-                    with ui.card().classes(f"w-full p-4 border {accent} shadow-none"):
-                        ui.label(title_lbl).classes("text-sm font-extrabold mb-2")
-                        with ui.grid().classes("w-full grid-cols-2 gap-2 mb-2"):
-                            entry_in = ui.number("Entry Fee ($)", value=float(cfg.get("entry_fee") or 25), precision=2).props("dense outlined")
-                            purse_in = ui.number("Total Purse ($)", value=float(cfg.get("total_purse") or 0), precision=2).props("dense outlined")
-                            p1_in = ui.number("1st Place ($)", value=float(cfg.get("payout_1st") or 0), precision=2).props("dense outlined")
-                            p2_in = ui.number("2nd Place ($)", value=float(cfg.get("payout_2nd") or 0), precision=2).props("dense outlined")
-                            p3_in = ui.number("3rd Place ($)", value=float(cfg.get("payout_3rd") or 0), precision=2).props("dense outlined")
-                            admin_fee_in = ui.number("Admin/Hosting Fee ($/entry)", value=float(cfg.get("admin_fee_per_entry") or 0), precision=2).props("dense outlined")
-                        side_en_chk = ui.checkbox("Enable Weekly Side Challenges (Next Year — Admin Preview Only)", value=bool(cfg.get("side_challenges_enabled", False))).classes("text-xs font-bold mb-1")
-                        side_per_in = ui.number("Weekly Challenge Base ($/entry/wk)", value=float(cfg.get("side_challenge_per_entry") or 0), precision=2).props("dense outlined").classes("w-56 mb-2")
-                        prev_in = ui.input("Last Year's Losers Banner Line", value=cfg.get("prev_year_summary") or "").props("dense outlined").classes("w-full mb-3")
-
-                        def save_pool_setup(
-                            gt=gtype,
-                            e_box=entry_in,
-                            pu_box=purse_in,
-                            f1_box=p1_in,
-                            f2_box=p2_in,
-                            f3_box=p3_in,
-                            af_box=admin_fee_in,
-                            sc_chk=side_en_chk,
-                            sc_box=side_per_in,
-                            pr_box=prev_in,
-                        ):
-                            supabase.table("pool_settings").upsert({
-                                "game_type": gt,
-                                "entry_fee": float(e_box.value or 0),
-                                "total_purse": float(pu_box.value or 0),
-                                "payout_1st": float(f1_box.value or 0),
-                                "payout_2nd": float(f2_box.value or 0),
-                                "payout_3rd": float(f3_box.value or 0),
-                                "admin_fee_per_entry": float(af_box.value or 0),
-                                "side_challenges_enabled": bool(sc_chk.value),
-                                "side_challenge_per_entry": float(sc_box.value or 0),
-                                "prev_year_summary": (pr_box.value or "").strip(),
-                                "modified_by": f"{adm_email} (Admin)",
-                            }).execute()
-                            ui.notify(f"Saved {gt.replace('_', ' ')} pool settings!", type="positive")
-
-                        ui.button("Save Pool Settings", on_click=save_pool_setup, color="primary").props("dense").classes("font-bold")
-
-            ui.separator().classes("my-4")
-            ui.label("Weekly Side Challenges Framework (Admin Setup — Hidden from Players)").classes("text-base font-extrabold mb-1")
-            ui.label("Configure weekly regular-season side challenges (Weeks 1–18), carryover pools, and challenge winners for next year.").classes("text-xs opacity-75 mb-3")
-
-            with ui.row().classes("w-full items-center gap-3 mb-3 flex-wrap"):
-                ch_pool_sel = ui.select(["Main", "2nd_Chance"], value="Main", label="Pool").props("dense outlined").classes("w-40")
-                ch_week_sel = ui.select({w: f"Week {w}" for w in range(1, 19)}, value=1, label="Regular Season Week").props("dense outlined").classes("w-44")
-
-            @ui.refreshable
-            def side_challenge_editor():
-                gt = ch_pool_sel.value
-                wk = int(ch_week_sel.value)
-                enr_cnt = sum(1 for r in cache["regs"] if r.get("game_type") == gt and r.get("is_enrolled"))
-                cfg = get_pool_config(supabase, gt)
-                base_per = float(cfg.get("side_challenge_per_entry") or 1.0)
-                default_pot = round(enr_cnt * base_per, 2)
-
-                existing_rows = (
-                    supabase.table("weekly_challenges")
-                    .select("*")
-                    .eq("game_type", gt)
-                    .eq("week", wk)
-                    .execute()
-                    .data or []
-                )
-                row_data = next(iter(existing_rows), {})
-                prompt_in = ui.textarea(
-                    "Challenge Prompt / Tiebreaker Rule",
-                    value=row_data.get("prompt") or "",
-                ).props(
-                    'outlined rows=2 placeholder="e.g., Pick a team that loses by exactly 3 points (Week 18: lowest total points without going under)."'
-                ).classes("w-full mb-2")
-
-                with ui.row().classes("w-full items-center gap-3 flex-wrap mb-2"):
-                    pot_in = ui.number("Week Pot ($)", value=float(row_data.get("pot_amount") if row_data.get("pot_amount") is not None else default_pot), precision=2).props("dense outlined").classes("w-40")
-                    carry_in = ui.number("Carryover From Prior Wk ($)", value=float(row_data.get("carryover_in") or 0), precision=2).props("dense outlined").classes("w-48")
-                    rolled_chk = ui.checkbox("No Winner — Roll Pot to Next Week", value=bool(row_data.get("rolled_over", False))).classes("text-xs font-bold")
-
-                user_opts = {"__NONE__": "— None / Unresolved —"} | {
-                    str(u["id"]): f"{u.get('username') or 'Player'} ({u.get('email') or ''})"
-                    for u in sorted(cache["users"], key=lambda x: (x.get("username") or "").lower())
-                }
-                cur_win_uid = str(row_data.get("winner_user_id") or "")
-                init_win_val = cur_win_uid if cur_win_uid in user_opts else "__NONE__"
-                win_sel = ui.select(user_opts, value=init_win_val, label="Challenge Winner (Optional)").props("dense outlined").classes("w-full max-w-md mb-3")
-
-                def save_weekly_challenge():
-                    chosen_win = win_sel.value if (win_sel.value and win_sel.value != "__NONE__") else None
-                    supabase.table("weekly_challenges").upsert({
-                        "game_type": gt,
-                        "week": wk,
-                        "prompt": (prompt_in.value or "").strip(),
-                        "pot_amount": float(pot_in.value or 0),
-                        "carryover_in": float(carry_in.value or 0),
-                        "rolled_over": bool(rolled_chk.value),
-                        "winner_user_id": chosen_win,
-                        "modified_by": f"{adm_email} (Admin)",
-                    }).execute()
-                    ui.notify(f"Saved {gt.replace('_', ' ')} Week {wk} challenge!", type="positive")
-
-                ui.button("Save Weekly Challenge", on_click=save_weekly_challenge, color="primary").props("dense").classes("font-bold")
-
-            ch_pool_sel.on_value_change(lambda: side_challenge_editor.refresh())
-            ch_week_sel.on_value_change(lambda: side_challenge_editor.refresh())
-            side_challenge_editor()
-        # ================================================================
         # TAB 6: USER MANAGEMENT (WITH INLINE MASQUERADE BUTTON)
         # ================================================================
         with ui.tab_panel(t_users).classes("px-0"):
@@ -1704,6 +1581,129 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     on_click=enroll_player_now,
                                     color="primary",
                                 ).props("size=sm unelevated").classes("font-bold shrink-0")
+        # ================================================================
+        # TAB 5: POOL SETUP (PURSES, PAYOUTS & NEXT-YEAR SIDE CHALLENGES)
+        # ================================================================
+        with ui.tab_panel(t_setup).classes("px-0"):
+            ui.label("Pool Purse, Payouts & Header Configuration").classes("text-base font-extrabold mb-1")
+            ui.label("These settings drive the top banner across all pages and calculate per-player payout amounts on podium brackets.").classes("text-xs opacity-75 mb-3")
+
+            admin_row = next((u for u in cache["users"] if str(u["id"]) == str(user.id)), {})
+            adm_email = (admin_row.get("email") or getattr(user, "email", "") or "admin@user").strip().lower()
+
+            with ui.grid().classes("w-full grid-cols-1 md:grid-cols-2 gap-4 mb-6"):
+                for gtype, title_lbl, accent in [
+                    ("Main", "Main Pool Settings", "border-blue-500/40"),
+                    ("2nd_Chance", "2nd Chance Pool Settings", "border-amber-500/40"),
+                ]:
+                    cfg = get_pool_config(supabase, gtype)
+                    with ui.card().classes(f"w-full p-4 border {accent} shadow-none"):
+                        ui.label(title_lbl).classes("text-sm font-extrabold mb-2")
+                        with ui.grid().classes("w-full grid-cols-2 gap-2 mb-2"):
+                            entry_in = ui.number("Entry Fee ($)", value=float(cfg.get("entry_fee") or 25), precision=2).props("dense outlined")
+                            purse_in = ui.number("Total Purse ($)", value=float(cfg.get("total_purse") or 0), precision=2).props("dense outlined")
+                            p1_in = ui.number("1st Place ($)", value=float(cfg.get("payout_1st") or 0), precision=2).props("dense outlined")
+                            p2_in = ui.number("2nd Place ($)", value=float(cfg.get("payout_2nd") or 0), precision=2).props("dense outlined")
+                            p3_in = ui.number("3rd Place ($)", value=float(cfg.get("payout_3rd") or 0), precision=2).props("dense outlined")
+                            admin_fee_in = ui.number("Admin/Hosting Fee ($/entry)", value=float(cfg.get("admin_fee_per_entry") or 0), precision=2).props("dense outlined")
+                        side_en_chk = ui.checkbox("Enable Weekly Side Challenges (Next Year — Admin Preview Only)", value=bool(cfg.get("side_challenges_enabled", False))).classes("text-xs font-bold mb-1")
+                        side_per_in = ui.number("Weekly Challenge Base ($/entry/wk)", value=float(cfg.get("side_challenge_per_entry") or 0), precision=2).props("dense outlined").classes("w-56 mb-2")
+                        prev_in = ui.input("Last Year's Losers Banner Line", value=cfg.get("prev_year_summary") or "").props("dense outlined").classes("w-full mb-3")
+
+                        def save_pool_setup(
+                            gt=gtype,
+                            e_box=entry_in,
+                            pu_box=purse_in,
+                            f1_box=p1_in,
+                            f2_box=p2_in,
+                            f3_box=p3_in,
+                            af_box=admin_fee_in,
+                            sc_chk=side_en_chk,
+                            sc_box=side_per_in,
+                            pr_box=prev_in,
+                        ):
+                            supabase.table("pool_settings").upsert({
+                                "game_type": gt,
+                                "entry_fee": float(e_box.value or 0),
+                                "total_purse": float(pu_box.value or 0),
+                                "payout_1st": float(f1_box.value or 0),
+                                "payout_2nd": float(f2_box.value or 0),
+                                "payout_3rd": float(f3_box.value or 0),
+                                "admin_fee_per_entry": float(af_box.value or 0),
+                                "side_challenges_enabled": bool(sc_chk.value),
+                                "side_challenge_per_entry": float(sc_box.value or 0),
+                                "prev_year_summary": (pr_box.value or "").strip(),
+                                "modified_by": f"{adm_email} (Admin)",
+                            }).execute()
+                            ui.notify(f"Saved {gt.replace('_', ' ')} pool settings!", type="positive")
+
+                        ui.button("Save Pool Settings", on_click=save_pool_setup, color="primary").props("dense").classes("font-bold")
+
+            ui.separator().classes("my-4")
+            ui.label("Weekly Side Challenges Framework (Admin Setup — Hidden from Players)").classes("text-base font-extrabold mb-1")
+            ui.label("Configure weekly regular-season side challenges (Weeks 1–18), carryover pools, and challenge winners for next year.").classes("text-xs opacity-75 mb-3")
+
+            with ui.row().classes("w-full items-center gap-3 mb-3 flex-wrap"):
+                ch_pool_sel = ui.select(["Main", "2nd_Chance"], value="Main", label="Pool").props("dense outlined").classes("w-40")
+                ch_week_sel = ui.select({w: f"Week {w}" for w in range(1, 19)}, value=1, label="Regular Season Week").props("dense outlined").classes("w-44")
+
+            @ui.refreshable
+            def side_challenge_editor():
+                gt = ch_pool_sel.value
+                wk = int(ch_week_sel.value)
+                enr_cnt = sum(1 for r in cache["regs"] if r.get("game_type") == gt and r.get("is_enrolled"))
+                cfg = get_pool_config(supabase, gt)
+                base_per = float(cfg.get("side_challenge_per_entry") or 1.0)
+                default_pot = round(enr_cnt * base_per, 2)
+
+                existing_rows = (
+                    supabase.table("weekly_challenges")
+                    .select("*")
+                    .eq("game_type", gt)
+                    .eq("week", wk)
+                    .execute()
+                    .data or []
+                )
+                row_data = next(iter(existing_rows), {})
+                prompt_in = ui.textarea(
+                    "Challenge Prompt / Tiebreaker Rule",
+                    value=row_data.get("prompt") or "",
+                ).props(
+                    'outlined rows=2 placeholder="e.g., Pick a team that loses by exactly 3 points (Week 18: lowest total points without going under)."'
+                ).classes("w-full mb-2")
+
+                with ui.row().classes("w-full items-center gap-3 flex-wrap mb-2"):
+                    pot_in = ui.number("Week Pot ($)", value=float(row_data.get("pot_amount") if row_data.get("pot_amount") is not None else default_pot), precision=2).props("dense outlined").classes("w-40")
+                    carry_in = ui.number("Carryover From Prior Wk ($)", value=float(row_data.get("carryover_in") or 0), precision=2).props("dense outlined").classes("w-48")
+                    rolled_chk = ui.checkbox("No Winner — Roll Pot to Next Week", value=bool(row_data.get("rolled_over", False))).classes("text-xs font-bold")
+
+                user_opts = {"__NONE__": "— None / Unresolved —"} | {
+                    str(u["id"]): f"{u.get('username') or 'Player'} ({u.get('email') or ''})"
+                    for u in sorted(cache["users"], key=lambda x: (x.get("username") or "").lower())
+                }
+                cur_win_uid = str(row_data.get("winner_user_id") or "")
+                init_win_val = cur_win_uid if cur_win_uid in user_opts else "__NONE__"
+                win_sel = ui.select(user_opts, value=init_win_val, label="Challenge Winner (Optional)").props("dense outlined").classes("w-full max-w-md mb-3")
+
+                def save_weekly_challenge():
+                    chosen_win = win_sel.value if (win_sel.value and win_sel.value != "__NONE__") else None
+                    supabase.table("weekly_challenges").upsert({
+                        "game_type": gt,
+                        "week": wk,
+                        "prompt": (prompt_in.value or "").strip(),
+                        "pot_amount": float(pot_in.value or 0),
+                        "carryover_in": float(carry_in.value or 0),
+                        "rolled_over": bool(rolled_chk.value),
+                        "winner_user_id": chosen_win,
+                        "modified_by": f"{adm_email} (Admin)",
+                    }).execute()
+                    ui.notify(f"Saved {gt.replace('_', ' ')} Week {wk} challenge!", type="positive")
+
+                ui.button("Save Weekly Challenge", on_click=save_weekly_challenge, color="primary").props("dense").classes("font-bold")
+
+            ch_pool_sel.on_value_change(lambda: side_challenge_editor.refresh())
+            ch_week_sel.on_value_change(lambda: side_challenge_editor.refresh())
+            side_challenge_editor()
 
             refresh_hooks["roster"] = roster_list.refresh
             roster_list()
