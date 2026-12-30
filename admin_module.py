@@ -399,7 +399,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     loser_cnt = sum(1 for r in p_regs if r.get("bracket_status") == "Loser Bracket")
                     winner_cnt = sum(1 for r in p_regs if r.get("bracket_status") == "Winner Bracket")
                     losers_det_cnt = sum(1 for r in p_regs if is_podium_loser(r.get("bracket_status")))
-                    elim_cnt = sum(1 for r in p_regs if (r.get("bracket_status") in elim_statuses) or is_podium_loser(r.get("bracket_status")))
+                    elim_cnt = sum(1 for r in p_regs if r.get("bracket_status") in elim_statuses)
                     return wrong_wk, losers_det_wk, elim_this_wk, loser_cnt, winner_cnt, losers_det_cnt, elim_cnt
 
                 m_wrong, m_ld_wk, m_elim_wk, m_l, m_w, m_ld, m_e = calc_pool_stats("Main")
@@ -425,16 +425,14 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     with ui.card().classes("p-3.5 text-white shadow-none").style("background-color: #1d3d70;"):
                         ui.label(f"{wk_title} Summary - Main Pool - {m_suffix}").classes("font-black text-sm md:text-base mb-1")
                         ui.label(f"Wrong Picks This Week: {m_wrong}").classes("text-xs font-bold")
-                        if m_ld_wk > 0:
-                            ui.label(f"Losers Determined This Week: {m_ld_wk}").classes("text-xs font-bold")
+                        ui.label(f"Losers Determined This Week: {m_ld_wk}").classes("text-xs font-bold")
                         ui.label(f"Players Eliminated This Week: {m_elim_wk}").classes("text-xs font-bold mb-1")
                         ui.label(f"Loser Bracket: {m_l}  |  Winner Bracket: {m_w}  |  Losers Determined: {m_ld}  |  Eliminated: {m_e}").classes("text-xs font-extrabold opacity-90")
 
                     with ui.card().classes("p-3.5 text-white shadow-none").style("background-color: #974706;"):
                         ui.label(f"{wk_title} Summary - 2nd Chance Pool - {sc_suffix}").classes("font-black text-sm md:text-base mb-1")
                         ui.label(f"Wrong Picks This Week: {sc_wrong}").classes("text-xs font-bold")
-                        if sc_ld_wk > 0:
-                            ui.label(f"Losers Determined This Week: {sc_ld_wk}").classes("text-xs font-bold")
+                        ui.label(f"Losers Determined This Week: {sc_ld_wk}").classes("text-xs font-bold")
                         ui.label(f"Players Eliminated This Week: {sc_elim_wk}").classes("text-xs font-bold mb-1")
                         ui.label(f"Loser Bracket: {sc_l}  |  Losers Determined: {sc_ld}  |  Eliminated: {sc_e}").classes("text-xs font-extrabold opacity-90")
 
