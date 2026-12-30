@@ -308,6 +308,31 @@ def execute_manual_reminders(supabase, target_week: int, admin_only_uid: str | N
     scope = "Test (Admin Only)" if admin_only_uid else "All Missing Players"
     return f"Week {target_week} reminders ({scope}): {admin_sent} admin alerts, {sent_emails} player emails, {sent_pushes} push alerts sent."
 
+def get_pool_config(supabase, gtype: str) -> dict:
+    try:
+        cfg_map = get_pool_settings_map(supabase) or {}
+        if gtype in cfg_map:
+            return cfg_map[gtype]
+    except Exception:
+        pass
+    try:
+        rows = supabase.table("pool_settings").select("*").eq("game_type", gtype).execute().data or []
+        if rows:
+            return rows[0]
+    except Exception:
+        pass
+    return {
+        "entry_fee": 25.0,
+        "total_purse": 650.0 if gtype == "2nd_Chance" else 1850.0,
+        "payout_1st": 390.0 if gtype == "2nd_Chance" else 1110.0,
+        "payout_2nd": 195.0 if gtype == "2nd_Chance" else 555.0,
+        "payout_3rd": 65.0 if gtype == "2nd_Chance" else 185.0,
+        "admin_fee_per_entry": 0.0,
+        "side_challenges_enabled": False,
+        "side_challenge_per_entry": 0.0,
+        "prev_year_summary": "",
+    }
+
 async def render_admin_view(supabase, user, on_badge_change=None):
     is_masquerading = bool(app.storage.user.get("masquerade_uid"))
     if is_masquerading or not (app.storage.user.get("is_admin_cached") or is_admin_user(supabase, user)):
