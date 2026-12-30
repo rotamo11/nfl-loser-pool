@@ -203,7 +203,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
         loser_cnt = sum(1 for r in regs if r.get("bracket_status") == "Loser Bracket")
         winner_cnt = sum(1 for r in regs if r.get("bracket_status") == "Winner Bracket")
         losers_det_cnt = sum(1 for r in regs if is_podium_loser(r.get("bracket_status")))
-        elim_cnt = sum(1 for r in regs if (r.get("bracket_status") in elim_statuses) or is_podium_loser(r.get("bracket_status")))
+        elim_cnt = sum(1 for r in regs if r.get("bracket_status") in elim_statuses)
 
         picked_teams_wk = {
             p["team_picked"].replace("_SO", "").strip().upper()
@@ -222,8 +222,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
         with ui.card().classes("w-full p-3.5 mb-3 text-white shadow-none").style(f"background-color: {brand_hex};"):
             ui.label(f"{wk_title} Summary - {pool_label} Pool - {summary_suffix}").classes("font-black text-sm md:text-base mb-1")
             ui.label(f"Wrong Picks This Week: {wrong_wk}").classes("text-xs font-bold")
-            if losers_det_wk > 0:
-                ui.label(f"Losers Determined This Week: {losers_det_wk}").classes("text-xs font-bold")
+            ui.label(f"Losers Determined This Week: {losers_det_wk}").classes("text-xs font-bold")
             ui.label(f"Players Eliminated This Week: {elim_this_wk}").classes("text-xs font-bold mb-1")
             if pool_slug == "2nd_Chance":
                 ui.label(f"Loser Bracket: {loser_cnt}  |  Losers Determined: {losers_det_cnt}  |  Eliminated: {elim_cnt}").classes("text-xs font-extrabold opacity-90")
