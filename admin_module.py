@@ -1426,13 +1426,16 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                     carry_in = ui.number("Carryover From Prior Wk ($)", value=float(row_data.get("carryover_in") or 0), precision=2).props("dense outlined").classes("w-48")
                     rolled_chk = ui.checkbox("No Winner — Roll Pot to Next Week", value=bool(row_data.get("rolled_over", False))).classes("text-xs font-bold")
 
-                user_opts = {"": "— None / Unresolved —"} | {
+                user_opts = {"__NONE__": "— None / Unresolved —"} | {
                     str(u["id"]): f"{u.get('username') or 'Player'} ({u.get('email') or ''})"
                     for u in sorted(cache["users"], key=lambda x: (x.get("username") or "").lower())
                 }
-                win_sel = ui.select(user_opts, value=str(row_data.get("winner_user_id") or ""), label="Challenge Winner (Optional)").props("dense outlined").classes("w-full max-w-md mb-3")
+                cur_win_uid = str(row_data.get("winner_user_id") or "")
+                init_win_val = cur_win_uid if cur_win_uid in user_opts else "__NONE__"
+                win_sel = ui.select(user_opts, value=init_win_val, label="Challenge Winner (Optional)").props("dense outlined").classes("w-full max-w-md mb-3")
 
                 def save_weekly_challenge():
+                    chosen_win = win_sel.value if (win_sel.value and win_sel.value != "__NONE__") else None
                     supabase.table("weekly_challenges").upsert({
                         "game_type": gt,
                         "week": wk,
@@ -1440,7 +1443,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                         "pot_amount": float(pot_in.value or 0),
                         "carryover_in": float(carry_in.value or 0),
                         "rolled_over": bool(rolled_chk.value),
-                        "winner_user_id": win_sel.value if win_sel.value else None,
+                        "winner_user_id": chosen_win,
                         "modified_by": f"{adm_email} (Admin)",
                     }).execute()
                     ui.notify(f"Saved {gt.replace('_', ' ')} Week {wk} challenge!", type="positive")
