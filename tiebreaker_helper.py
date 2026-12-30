@@ -72,10 +72,25 @@ def fmt_money(val) -> str:
     num = float(val or 0)
     return f"${int(num)}" if num.is_integer() else f"${num:,.2f}"
 
-def get_pool_settings_map(supabase) -> dict[str, dict]:
+CURRENT_SEASON = 2026
+
+def get_available_seasons(supabase) -> list[int]:
+    """Returns descending list of all seasons in registrations/picks/settings, always including CURRENT_SEASON."""
+    seasons = {CURRENT_SEASON}
+    for tbl in ("tournament_registrations", "user_picks", "pool_settings"):
+        try:
+            rows = supabase.table(tbl).select("season").execute().data or []
+            for r in rows:
+                if r.get("season") is not None:
+                    seasons.add(int(r["season"]))
+        except Exception:
+            pass
+    return sorted(seasons, reverse=True)
+
+def get_pool_settings_map(supabase, season: int = CURRENT_SEASON) -> dict[str, dict]:
     res = {k: dict(v) for k, v in DEFAULT_POOL_SETTINGS.items()}
     try:
-        rows = supabase.table("pool_settings").select("*").execute().data or []
+        rows = supabase.table("pool_settings").select("*").eq("season", season).execute().data or []
         for r in rows:
             gt = r.get("game_type")
             if gt in res:
@@ -83,6 +98,24 @@ def get_pool_settings_map(supabase) -> dict[str, dict]:
     except Exception:
         pass
     return res
+
+def compute_reg_payout(reg_row: dict, pool_cfg: dict) -> float:
+    """Uses explicit payout_won if stored on registration, otherwise calculates from current pool_cfg."""
+    explicit = reg_row.get("payout_won")
+    if explicit is not None and float(explicit) > 0:
+        return float(explicit)
+    return get_podium_payout_amount(reg_row.get("bracket_status") or "", pool_cfg)
+
+def compute_elimination_week(pool_slug: str, season_picks: list[dict]) -> int | None:
+    """Returns the exact week a player reached the elimination loss threshold (1 for 2nd Chance, 2 for Main), or None."""
+    thresh = 1 if pool_slug == "2nd_Chance" else 2
+    losses = 0
+    for p in sorted(season_picks, key=lambda x: (int(x.get("week") or 0), int(x.get("id") or 0))):
+        if p.get("pick_state") == "Incorrect":
+            losses += 1
+            if losses >= thresh:
+                return int(p["week"])
+    return None
 
 def get_podium_payout_amount(status: str, pool_cfg: dict) -> float:
     spots = PODIUM_SPOT_MAP.get(status)
