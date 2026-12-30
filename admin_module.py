@@ -38,8 +38,8 @@ def is_admin_user(supabase, user) -> bool:
         return False
 
 def purge_future_picks_for_eliminated(supabase, user_id: str, game_type: str, after_week: int):
-    """Removes any pre-entered picks in weeks strictly after the elimination week."""
-    supabase.table("user_picks").delete().eq("user_id", str(user_id)).eq("game_type", game_type).gt("week", after_week).execute()
+    """Removes any pre-entered picks in weeks strictly after the elimination week for CURRENT_SEASON."""
+    supabase.table("user_picks").delete().eq("user_id", str(user_id)).eq("season", CURRENT_SEASON).eq("game_type", game_type).gt("week", after_week).execute()
 
 ESPN_TEAM_MAP = {
     "WSH": "WAS",
@@ -133,6 +133,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
     confirmed_picks = (
         supabase.table("user_picks")
         .select("id")
+        .eq("season", CURRENT_SEASON)
         .eq("week", target_week)
         .eq("pick_state", "Confirmed")
         .execute()
@@ -145,18 +146,30 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
             "modified": now_iso,
         }).eq("id", p["id"]).execute()
 
-    regs = (
+    raw_regs = (
         supabase.table("tournament_registrations")
         .select("id, user_id, game_type, is_enrolled, bracket_status")
+        .eq("season", CURRENT_SEASON)
         .eq("is_enrolled", True)
-        .neq("bracket_status", "Eliminated")
         .execute()
         .data or []
     )
-    all_picks = supabase.table("user_picks").select(
-        "id, user_id, game_type, week, team_picked, pick_state"
-    ).execute().data or []
-    matches = supabase.table("nfl_schedule").select("id").eq("week", target_week).execute().data or []
+    regs = [r for r in raw_regs if is_actively_picking(r.get("bracket_status"))]
+    all_picks = (
+        supabase.table("user_picks")
+        .select("id, user_id, game_type, week, team_picked, pick_state")
+        .eq("season", CURRENT_SEASON)
+        .execute()
+        .data or []
+    )
+    matches = (
+        supabase.table("nfl_schedule")
+        .select("id")
+        .eq("season", CURRENT_SEASON)
+        .eq("week", target_week)
+        .execute()
+        .data or []
+    )
     required_count = get_required_picks(target_week, len(matches))
 
     default_teams, _ = resolve_week_default_teams(supabase, target_week, required_count)
@@ -189,7 +202,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
         for _ in range(missing_slots):
             if not bye_used:
                 new_row = {
-                    "user_id": uid, "game_type": gtype, "week": target_week,
+                    "user_id": uid, "season": CURRENT_SEASON, "game_type": gtype, "week": target_week,
                     "team_picked": "BYE", "pick_state": "Finalized",
                     "submitted_by": dl_actor, "submitted_at": now_iso,
                     "modified_by": dl_actor, "modified": now_iso,
@@ -205,7 +218,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
             next_default = next((t for t in default_teams if t not in already_picked_wk), None)
             if next_default:
                 new_row = {
-                    "user_id": uid, "game_type": gtype, "week": target_week,
+                    "user_id": uid, "season": CURRENT_SEASON, "game_type": gtype, "week": target_week,
                     "team_picked": next_default, "pick_state": "Finalized",
                     "submitted_by": dl_actor, "submitted_at": now_iso,
                     "modified_by": dl_actor, "modified": now_iso,
@@ -217,7 +230,7 @@ def execute_manual_deadline_lock(supabase, target_week: int, admin_name: str = "
                 auto_defaults += 1
             else:
                 new_row = {
-                    "user_id": uid, "game_type": gtype, "week": target_week,
+                    "user_id": uid, "season": CURRENT_SEASON, "game_type": gtype, "week": target_week,
                     "team_picked": "NO_PICK", "pick_state": "Incorrect",
                     "submitted_by": dl_actor, "submitted_at": now_iso,
                     "modified_by": dl_actor, "modified": now_iso,
@@ -572,7 +585,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 if so_val:
                                     shutouts_set.add(res_val)
 
-                    week_picks = supabase.table("user_picks").select("*").eq("week", week_num).execute().data or []
+                    week_picks = supabase.table("user_picks").select("*").eq("season", CURRENT_SEASON).eq("week", week_num).execute().data or []
                     correct_ids, incorrect_ids, finalized_ids = [], [], []
                     so_updates, strip_so_updates = [], []
 
@@ -640,16 +653,17 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                             "modified": now_iso,
                         }).eq("id", pid).execute()
 
-                    all_regs = supabase.table("tournament_registrations").select("*").eq("is_enrolled", True).execute().data or []
-                    all_picks = supabase.table("user_picks").select("*").execute().data or []
-                    week_sched = supabase.table("nfl_schedule").select("*").eq("week", week_num).execute().data or []
+                    all_regs = supabase.table("tournament_registrations").select("*").eq("season", CURRENT_SEASON).eq("is_enrolled", True).execute().data or []
+                    all_picks = supabase.table("user_picks").select("*").eq("season", CURRENT_SEASON).execute().data or []
+                    week_sched = supabase.table("nfl_schedule").select("*").eq("season", CURRENT_SEASON).eq("week", week_num).execute().data or []
 
                     recalculate_pool_brackets(supabase, "Main", week_num, all_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
                     recalculate_pool_brackets(supabase, "2nd_Chance", week_num, all_regs, all_picks, week_sched, purge_future_picks_for_eliminated)
 
-                    cache["sched"] = supabase.table("nfl_schedule").select("*").execute().data or []
-                    cache["picks"] = supabase.table("user_picks").select("*").execute().data or []
-                    cache["regs"] = supabase.table("tournament_registrations").select("*").execute().data or []
+                    cache["sched"] = supabase.table("nfl_schedule").select("*").eq("season", CURRENT_SEASON).execute().data or []
+                    cache["picks"] = supabase.table("user_picks").select("*").eq("season", CURRENT_SEASON).execute().data or []
+                    cache["all_regs"] = supabase.table("tournament_registrations").select("*").execute().data or []
+                    cache["regs"] = [r for r in cache["all_regs"] if int(r.get("season") or CURRENT_SEASON) == CURRENT_SEASON]
 
                 async def process_dual_pool_scores():
                     save_btn.props("loading")
