@@ -993,7 +993,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 for s in cache["sched"]:
                                     games_per_wk[int(s["week"])] = games_per_wk.get(int(s["week"]), 0) + 1
 
-                                all_db_picks = supabase.table("user_picks").select("user_id, season, game_type, week, team_picked").execute().data or []
+                                all_db_picks = supabase.table("user_picks").select("user_id, season, game_type, week, team_picked").limit(10000).execute().data or []
                                 existing_keys = set()
                                 slot_counts = {}
                                 for p in all_db_picks:
@@ -1123,7 +1123,11 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                         "modified": now_iso,
                                     })
                                 if ins:
-                                    supabase.table("user_picks").insert(ins).execute()
+                                    supabase.table("user_picks").upsert(
+                                        ins,
+                                        on_conflict="user_id,season,game_type,week,team_picked",
+                                        ignore_duplicates=True,
+                                    ).execute()
                                 cache["users"] = supabase.table("users").select("*").execute().data or []
                                 cache["all_regs"] = supabase.table("tournament_registrations").select("*").execute().data or []
                                 cache["regs"] = [r for r in cache["all_regs"] if int(r.get("season") or CURRENT_SEASON) == CURRENT_SEASON]
