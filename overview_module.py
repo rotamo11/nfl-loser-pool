@@ -256,6 +256,12 @@ async def render_overview_view(supabase, user, pool_slug: str):
             if state in ["Correct", "Incorrect"]:
                 team_week_outcomes[(w, clean_t)] = state
 
+        if is_past_season and pool_slug == "2nd_Chance" and not regs:
+            with ui.card().classes("w-full p-5 mt-2 border border-amber-500/40 shadow-none text-center"):
+                ui.label(f"No 2nd Chance Pool in {active_season}").classes("text-base font-extrabold text-amber-600 dark:text-amber-400 mb-1")
+                ui.label(f"The 2nd Chance Pool was not offered during the {active_season} season. Switch to the Main pool above or select a different season.").classes("text-xs opacity-80")
+            return
+
         if is_past_season:
             max_hist_wk = max([int(p["week"]) for p in all_picks] + [start_week])
             visible_weeks = list(range(start_week, max(start_week, max_hist_wk) + 1))
