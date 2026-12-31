@@ -1005,10 +1005,16 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     existing_keys.add((k_uid, k_s, k_gt, k_wk, k_tm))
                                     slot_counts[(k_uid, k_s, k_gt, k_wk)] = slot_counts.get((k_uid, k_s, k_gt, k_wk), 0) + 1
 
+                                email_norm = {
+                                    "jack_wood@yahoo.com": "jackwood1@gmail.com",
+                                    "jesse.beckwith@consolidated.com": "jesse.beckwith@fidium.com",
+                                    "murph5lax@hotmail.com": "murph5puck@gmail.com",
+                                }
                                 now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                 ins, rejected = [], []
                                 for row_idx, row in enumerate(reader, start=2):
-                                    raw_em = (row.get("email") or "").strip().lower()
+                                    raw_em_in = (row.get("email") or "").strip().lower()
+                                    raw_em = email_norm.get(raw_em_in, raw_em_in)
                                     uid = email_map.get(raw_em)
                                     raw_s = (row.get("season") or "").strip()
                                     wk_season = int(raw_s) if raw_s else CURRENT_SEASON
@@ -1019,6 +1025,41 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     opt_b_status = (row.get("bracket_status") or "").strip()
                                     raw_money = (row.get("money_won") or "").replace("$", "").replace(",", "").strip()
                                     opt_payout = float(raw_money) if raw_money else None
+
+                                    if not uid and raw_em and "@" in raw_em and wk_season < CURRENT_SEASON:
+                                        # Auto-create user account for historical alumni who didn't play in CURRENT_SEASON
+                                        std_pwd = f"Loser{datetime.datetime.now().year}!"
+                                        try:
+                                            auth_res = supabase.auth.admin.create_user({
+                                                "email": raw_em,
+                                                "password": std_pwd,
+                                                "email_confirm": True,
+                                            })
+                                            uid = str(auth_res.user.id)
+                                        except Exception:
+                                            all_auth = supabase.auth.admin.list_users()
+                                            matched = next((au for au in all_auth if (getattr(au, "email", "") or "").lower() == raw_em), None)
+                                            if matched:
+                                                uid = str(matched.id)
+
+                                        if uid:
+                                            email_prefix = next(iter(raw_em.split("@")), "Player")
+                                            opt_uname = (row.get("username") or "").strip() or email_prefix
+                                            opt_fn = (row.get("first_name") or "").strip()
+                                            opt_ln = (row.get("last_name") or "").strip()
+                                            supabase.table("users").upsert({
+                                                "id": uid,
+                                                "email": raw_em,
+                                                "username": opt_uname,
+                                                "first_name": opt_fn,
+                                                "last_name": opt_ln,
+                                                "alert_personal_topic": f"nflloserpool-{uid[:8]}",
+                                                "alert_email": True,
+                                                "alert_sms": False,
+                                                "is_admin": False,
+                                                "first_login_complete": False,
+                                            }).execute()
+                                            email_map[raw_em] = uid
 
                                     if not uid:
                                         rejected.append(f"Row {row_idx} ({raw_em or 'no email'} - {wk_season} Wk {wk} {tm}): Email not found.")
@@ -1083,6 +1124,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     })
                                 if ins:
                                     supabase.table("user_picks").insert(ins).execute()
+                                cache["users"] = supabase.table("users").select("*").execute().data or []
                                 cache["all_regs"] = supabase.table("tournament_registrations").select("*").execute().data or []
                                 cache["regs"] = [r for r in cache["all_regs"] if int(r.get("season") or CURRENT_SEASON) == CURRENT_SEASON]
                                 cache["picks"] = supabase.table("user_picks").select("*").eq("season", CURRENT_SEASON).execute().data or []
@@ -1225,6 +1267,11 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                         def build_csv_from_xlsx():
                             wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
                             team_norm = {"TAM": "TB", "WSH": "WAS", "JAC": "JAX", "LA": "LAR"}
+                            email_norm = {
+                                "jack_wood@yahoo.com": "jackwood1@gmail.com",
+                                "jesse.beckwith@consolidated.com": "jesse.beckwith@fidium.com",
+                                "murph5lax@hotmail.com": "murph5puck@gmail.com",
+                            }
                             col_to_week = {
                                 5: 1, 6: 2, 7: 3, 8: 4, 9: 5, 10: 6, 11: 7, 12: 8, 13: 9, 14: 10, 15: 11, 16: 12, 17: 13, 18: 14,
                                 19: 15, 20: 15, 21: 16, 22: 16, 23: 17, 24: 17, 25: 18, 26: 18,
@@ -1266,7 +1313,8 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     continue
                                 ws = wb.worksheets[idx_ws]
                                 for r_idx in range(1, ws.max_row + 1):
-                                    email = str(ws.cell(r_idx, 2).value or "").strip().lower()
+                                    raw_email = str(ws.cell(r_idx, 2).value or "").strip().lower()
+                                    email = email_norm.get(raw_email, raw_email)
                                     if "@" not in email:
                                         continue
                                     row_vals = [ws.cell(r_idx, c).value for c in range(1, ws.max_column + 1)]
