@@ -13,12 +13,20 @@ from tiebreaker_helper import (
     fmt_money,
 )
 
-def get_week_col_header(w: int) -> str:
+def get_week_col_header(w: int, season: int = CURRENT_SEASON) -> str:
+    if season <= 2020:
+        if w <= 17:
+            return f"Wk {w}"
+        return {18: "Wild Card", 19: "Divisional", 20: "Conference", 21: "Super Bowl"}.get(w, f"Wk {w}")
     if w <= 18:
         return f"Wk {w}"
     return {19: "Wild Card", 20: "Divisional", 21: "Conference", 22: "Super Bowl"}.get(w, f"Wk {w}")
 
-def get_week_full_label(w: int) -> str:
+def get_week_full_label(w: int, season: int = CURRENT_SEASON) -> str:
+    if season <= 2020:
+        if w <= 17:
+            return f"Week {w}"
+        return {18: "Wild Card", 19: "Divisional", 20: "Conference", 21: "Super Bowl"}.get(w, f"Week {w}")
     if w <= 18:
         return f"Week {w}"
     return {19: "Wild Card", 20: "Divisional", 21: "Conference", 22: "Super Bowl"}.get(w, f"Week {w}")
@@ -193,7 +201,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
         new_end_wk = max(start_week, current_week) if new_s == CURRENT_SEASON else max(start_week, max_hist_wk)
         new_vis = list(range(start_week, new_end_wk + 1))
         dist_week_select.options = {
-            w: f"{get_week_full_label(w)} (current)" if (new_s == CURRENT_SEASON and w == current_week) else get_week_full_label(w)
+            w: f"{get_week_full_label(w, new_s)} (current)" if (new_s == CURRENT_SEASON and w == current_week) else get_week_full_label(w, new_s)
             for w in new_vis
         }
         dist_week_select.value = new_end_wk
@@ -255,7 +263,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
             visible_weeks = list(range(start_week, max(start_week, current_week) + 1))
 
         # --- POOL-SPECIFIC COLOR-BRANDED WEEKLY SUMMARY ---
-        wk_title = get_week_full_label(target_w)
+        wk_title = get_week_full_label(target_w, active_season)
         wrong_wk = sum(
             1 for uid in enrolled_uid_set
             for p in picks_by_user.get(uid, {}).get(target_w, [])
@@ -317,7 +325,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
         
         dist_border = "border-amber-500/40" if pool_slug == "2nd_Chance" else "border-blue-500/40"
         with ui.card().classes(f"w-full p-3 mb-4 border {dist_border} shadow-none"):
-            ui.label(f"{get_week_full_label(target_w)} Pick Distribution").classes("text-sm font-extrabold mb-1")
+            ui.label(f"{get_week_full_label(target_w, active_season)} Pick Distribution").classes("text-sm font-extrabold mb-1")
 
             week_passed = is_past_season or (target_w < current_week)
             viewer_locked = (target_w in viewer_finalized_weeks)
@@ -390,7 +398,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
                         week_col_widths[w] = "w-64 shrink-0"
                     else:
                         week_col_widths[w] = "w-96 shrink-0"
-                elif w >= 15 or max_entries >= 2:
+                elif max_entries >= 2:
                     week_col_widths[w] = "w-32 shrink-0"
                 else:
                     week_col_widths[w] = "w-16 shrink-0"
@@ -401,7 +409,7 @@ async def render_overview_view(supabase, user, pool_slug: str):
                     with ui.row().classes(f"items-center py-2 px-2 {header_bg} border-b {border_cls} text-xs font-extrabold no-wrap gap-1"):
                         ui.label("Player").classes(f"w-36 md:w-44 shrink-0 sticky left-0 z-20 {header_bg} px-2 py-0.5")
                         for w in visible_weeks:
-                            ui.label(get_week_col_header(w)).classes(f"{week_col_widths[w]} text-center")
+                            ui.label(get_week_col_header(w, active_season)).classes(f"{week_col_widths[w]} text-center")
 
                     for pl in players_list:
                         uid = pl["uid"]
