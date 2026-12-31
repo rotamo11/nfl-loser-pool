@@ -1,6 +1,7 @@
 from nicegui import ui, app
 from tiebreaker_helper import (
     CURRENT_SEASON,
+    PODIUM_SPOT_MAP,
     is_podium_loser,
     get_pool_settings_map,
     compute_reg_payout,
@@ -198,12 +199,25 @@ def render_profile_view(supabase, user):
             outcome_txt = f"Active ({st})"
             is_podium = False
 
+        # Rank score for Best & Worst finish (lower = better; completed seasons/eliminations only)
+        finish_rank = None
+        finish_label = None
+        if is_podium_loser(st):
+            top_spot = min(PODIUM_SPOT_MAP.get(st, [3]))
+            finish_rank = top_spot  # 1, 2, or 3
+            finish_label = f"{st} ({s_yr} {pool_lbl})"
+        elif st in ("Eliminated", "Eliminated This Week", "Status Pending") and elim_wk:
+            finish_rank = 100 - elim_wk  # Week 21 -> 79 (better) vs. Week 1 -> 99 (worse)
+            finish_label = f"Eliminated Wk {elim_wk} ({s_yr} {pool_lbl})"
+
         history_rows.append({
             "season": s_yr,
             "pool_label": pool_lbl,
             "game_type": gtype,
             "outcome": outcome_txt,
             "is_podium": is_podium,
+            "finish_rank": finish_rank,
+            "finish_label": finish_label,
         })
 
     first_season = min((h["season"] for h in history_rows), default=CURRENT_SEASON)
@@ -211,23 +225,36 @@ def render_profile_view(supabase, user):
     cur_season_entries = [h for h in history_rows if h["season"] == CURRENT_SEASON]
     prev_season_entries = [h for h in history_rows if h["season"] == CURRENT_SEASON - 1]
 
-    cur_summary = " | ".join(f"{h['pool_label']}: {h['outcome']}" for h in cur_season_entries) or "Not Enrolled"
-    prev_summary = " | ".join(f"{h['pool_label']}: {h['outcome']}" for h in prev_season_entries) or "Did Not Play"
+    cur_lines = [f"{h['pool_label']}: {h['outcome']}" for h in cur_season_entries] or ["Not Enrolled"]
+    prev_lines = [f"{h['pool_label']}: {h['outcome']}" for h in prev_season_entries] or ["Did Not Play"]
+
+    ranked_finishes = [h for h in history_rows if h["finish_rank"] is not None]
+    if ranked_finishes:
+        best_item = min(ranked_finishes, key=lambda x: (x["finish_rank"], -x["season"]))
+        worst_item = max(ranked_finishes, key=lambda x: (x["finish_rank"], -x["season"]))
+        best_worst_lines = [
+            f"Best: {best_item['finish_label']}",
+            f"Worst: {worst_item['finish_label']}",
+        ]
+    else:
+        best_worst_lines = ["In Progress"]
 
     with ui.card().classes("w-full p-4 mb-4 border border-slate-300 dark:border-slate-700 shadow-none"):
         ui.label("Career & Historical Pool Stats").classes("text-base font-extrabold mb-3")
 
         with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-4"):
-            for stat_lbl, stat_val, accent_cls in [
-                (f"Current Season ({CURRENT_SEASON})", cur_summary, "border-blue-500/40"),
-                (f"Previous Season ({CURRENT_SEASON - 1})", prev_summary, "border-amber-500/40"),
-                ("First Season Joined", str(first_season), "border-slate-300 dark:border-slate-700"),
-                ("Average Week Eliminated", avg_elim_str, "border-slate-300 dark:border-slate-700"),
-                ("Total Money Won", fmt_money(total_money_won), "border-emerald-500/40"),
+            for stat_lbl, stat_lines, accent_cls in [
+                (f"Current Season ({CURRENT_SEASON})", cur_lines, "border-blue-500/40"),
+                (f"Previous Season ({CURRENT_SEASON - 1})", prev_lines, "border-amber-500/40"),
+                ("First Season Joined", [str(first_season)], "border-slate-300 dark:border-slate-700"),
+                ("Average Week Eliminated", [avg_elim_str], "border-slate-300 dark:border-slate-700"),
+                ("Best & Worst Finish", best_worst_lines, "border-purple-500/40"),
+                ("Total Money Won", [fmt_money(total_money_won)], "border-emerald-500/40"),
             ]:
                 with ui.card().classes(f"w-full p-3 border {accent_cls} shadow-none"):
-                    ui.label(stat_lbl).classes("text-[11px] font-bold uppercase opacity-70")
-                    ui.label(stat_val).classes("text-sm font-black mt-0.5")
+                    ui.label(stat_lbl).classes("text-[11px] font-bold uppercase opacity-70 mb-0.5")
+                    for line_txt in stat_lines:
+                        ui.label(line_txt).classes("text-sm font-black leading-snug")
 
         ui.label("Season-by-Season History").classes("text-sm font-extrabold mb-2")
         if not history_rows:
