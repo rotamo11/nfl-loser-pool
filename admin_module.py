@@ -1011,6 +1011,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     "jesse.beckwith@consolidated.com": "jesse.beckwith@fidium.com",
                                     "murph5lax@hotmail.com": "murph5puck@gmail.com",
                                     "lynchworksconstruction@gmail.com": "jlynch43073@gmail.com",
+                                    "amatos@olympiasports.net": "matos.adam@yahoo.com",
                                 }
                                 now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                 ins, rejected = [], []
@@ -1251,7 +1252,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                 ui.label("Convert Historical Excel (.xlsx) to Picks CSV").classes("text-base font-extrabold mb-1")
                 ui.label("Upload your old Excel workbook (red cells = Incorrect, green cells = Correct) to automatically generate and download a ready-to-verify Picks CSV.").classes("text-xs opacity-75 mb-3")
                 with ui.row().classes("w-full items-center gap-3 flex-wrap"):
-                    conv_season_in = ui.number("Season Year", value=2025, min=2015, max=2030, precision=0).props("dense outlined").classes("w-36")
+                    conv_season_in = ui.number("Season Year", value=2025, min=2009, max=2030, precision=0).props("dense outlined").classes("w-36")
                     conv_lbl = ui.label("Ready").classes("text-xs font-bold text-amber-600 dark:text-amber-400")
 
                 async def on_xlsx_convert(e):
@@ -1278,6 +1279,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 "jesse.beckwith@consolidated.com": "jesse.beckwith@fidium.com",
                                 "murph5lax@hotmail.com": "murph5puck@gmail.com",
                                 "lynchworksconstruction@gmail.com": "jlynch43073@gmail.com",
+                                "amatos@olympiasports.net": "matos.adam@yahoo.com",
                             }
 
                             def is_red_rgb(color_obj) -> bool:
