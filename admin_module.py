@@ -1275,7 +1275,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     for col_idx, wk_num in col_to_week.items():
                                         cell = ws.cell(r_idx, col_idx)
                                         raw_pick = str(cell.value or "").strip().upper()
-                                        if not raw_pick or raw_pick in ("-", "—"):
+                                        if not raw_pick or raw_pick in ("-", "—") or "PLACE" in raw_pick or "$" in raw_pick or len(raw_pick) > 6:
                                             continue
                                         is_so = "*" in raw_pick
                                         clean_tm = raw_pick.replace("*", "").strip()
