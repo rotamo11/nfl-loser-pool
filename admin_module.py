@@ -1,9 +1,11 @@
 import os
 import csv
 import io
+import re
 import asyncio
 import datetime
 import json
+import openpyxl
 import urllib.request
 import urllib.parse
 from zoneinfo import ZoneInfo
@@ -1196,6 +1198,109 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                             ply_lbl.text = f"Error: {err}"
 
                     ui.upload(on_upload=on_players_csv, auto_upload=True).props("accept=.csv").classes("w-full")
+
+            with ui.card().classes("w-full p-4 mt-4 border border-amber-500/40 shadow-none"):
+                ui.label("Convert Historical Excel (.xlsx) to Picks CSV").classes("text-base font-extrabold mb-1")
+                ui.label("Upload your old Excel workbook (red cells = Incorrect, green cells = Correct) to automatically generate and download a ready-to-verify Picks CSV.").classes("text-xs opacity-75 mb-3")
+                with ui.row().classes("w-full items-center gap-3 flex-wrap"):
+                    conv_season_in = ui.number("Season Year", value=2025, min=2015, max=2030, precision=0).props("dense outlined").classes("w-36")
+                    conv_lbl = ui.label("Ready").classes("text-xs font-bold text-amber-600 dark:text-amber-400")
+
+                async def on_xlsx_convert(e):
+                    conv_lbl.text = "Converting workbook..."
+                    try:
+                        raw_bytes = b""
+                        if hasattr(e, "content") and e.content is not None:
+                            e.content.seek(0)
+                            data = e.content.read()
+                            raw_bytes = await data if hasattr(data, "__await__") else data
+                        elif hasattr(e, "file") and e.file is not None:
+                            data = e.file.read()
+                            raw_bytes = await data if hasattr(data, "__await__") else data
+                        if not raw_bytes:
+                            raise ValueError("Uploaded .xlsx arrived empty.")
+
+                        target_yr = int(conv_season_in.value or 2025)
+
+                        def build_csv_from_xlsx():
+                            wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
+                            team_norm = {"TAM": "TB", "WSH": "WAS", "JAC": "JAX", "LA": "LAR"}
+                            col_to_week = {
+                                5: 1, 6: 2, 7: 3, 8: 4, 9: 5, 10: 6, 11: 7, 12: 8, 13: 9, 14: 10, 15: 11, 16: 12, 17: 13, 18: 14,
+                                19: 15, 20: 15, 21: 16, 22: 16, 23: 17, 24: 17, 25: 18, 26: 18,
+                                27: 19, 28: 19, 29: 19, 30: 19, 31: 19, 32: 19,
+                                33: 20, 34: 20, 35: 20, 36: 20,
+                                37: 21, 38: 21,
+                                39: 22,
+                            }
+
+                            def is_red_fill(cell) -> bool:
+                                fill = cell.fill
+                                if not fill or not fill.fill_type:
+                                    return False
+                                rgb = str(getattr(fill.start_color, "rgb", "") or "").upper()
+                                if len(rgb) >= 6:
+                                    r_v, g_v, b_v = int(rgb[-6:-4], 16), int(rgb[-4:-2], 16), int(rgb[-2:], 16)
+                                    return r_v > 170 and g_v < 130 and b_v < 130
+                                return False
+
+                            def parse_podium_note(row_vals: list) -> tuple[str, str]:
+                                joined = " ".join(str(v or "") for v in row_vals)
+                                money_m = re.search(r"\$([0-9]+(?:\.[0-9]+)?)", joined)
+                                money_str = money_m.group(1) if money_m else ""
+                                for label in [
+                                    "1st, 2nd, & 3rd Place Loser",
+                                    "1st & 2nd Place Loser",
+                                    "2nd & 3rd Place Loser",
+                                    "1st Place Loser",
+                                    "2nd Place Loser",
+                                    "3rd Place Loser",
+                                ]:
+                                    if label.lower() in joined.lower():
+                                        return label, money_str
+                                return "Eliminated", money_str
+
+                            out_rows = []
+                            for idx_ws, game_type in [(0, "Main"), (1, "2nd_Chance")]:
+                                if idx_ws >= len(wb.worksheets):
+                                    continue
+                                ws = wb.worksheets[idx_ws]
+                                for r_idx in range(1, ws.max_row + 1):
+                                    email = str(ws.cell(r_idx, 2).value or "").strip().lower()
+                                    if "@" not in email:
+                                        continue
+                                    row_vals = [ws.cell(r_idx, c).value for c in range(1, ws.max_column + 1)]
+                                    b_status, money_won = parse_podium_note(row_vals)
+
+                                    for col_idx, wk_num in col_to_week.items():
+                                        cell = ws.cell(r_idx, col_idx)
+                                        raw_pick = str(cell.value or "").strip().upper()
+                                        if not raw_pick or raw_pick in ("-", "—"):
+                                            continue
+                                        is_so = "*" in raw_pick
+                                        clean_tm = raw_pick.replace("*", "").strip()
+                                        clean_tm = team_norm.get(clean_tm, clean_tm)
+                                        if is_so:
+                                            clean_tm = f"{clean_tm}_SO"
+
+                                        pick_state = "Incorrect" if is_red_fill(cell) else "Correct"
+                                        out_rows.append([target_yr, game_type, email, wk_num, clean_tm, pick_state, b_status, money_won])
+
+                            buf = io.StringIO()
+                            writer = csv.writer(buf)
+                            writer.writerow(["season", "game_type", "email", "week", "team_picked", "pick_state", "bracket_status", "money_won"])
+                            writer.writerows(out_rows)
+                            return buf.getvalue(), len(out_rows)
+
+                        csv_out, total_cnt = await run.io_bound(build_csv_from_xlsx)
+                        fname = f"{target_yr}_historical_picks.csv"
+                        ui.download(csv_out.encode("utf-8"), filename=fname)
+                        conv_lbl.text = f"Converted {total_cnt} rows -> downloaded {fname}!"
+                    except Exception as err:
+                        conv_lbl.text = f"Convert error: {err}"
+
+                ui.upload(on_upload=on_xlsx_convert, auto_upload=True).props("accept=.xlsx").classes("w-full mt-2")
+
         # ================================================================
         # TAB 4: REGISTRATIONS (PENDING REQUESTS TOP, WINDOWS BELOW)
         # ================================================================
