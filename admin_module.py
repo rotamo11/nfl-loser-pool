@@ -16,6 +16,7 @@ from tiebreaker_helper import (
     CURRENT_SEASON,
     ALL_BRACKET_STATUSES,
     get_available_seasons,
+    get_historical_required_picks,
     is_actively_picking,
     is_podium_loser,
     recalculate_pool_brackets,
@@ -1103,7 +1104,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                         rejected.append(f"Row {row_idx} ({raw_em} - {wk_season} {gtype} Wk {wk} {tm}): Duplicate pick already exists.")
                                         continue
 
-                                    req_cnt = 1 if wk <= 14 else (2 if wk <= 18 else max(1, games_per_wk.get(wk, 1)))
+                                    req_cnt = get_historical_required_picks(wk_season, wk, games_per_wk.get(wk, 1))
                                     cur_cnt = slot_counts.get((uid, wk_season, gtype, wk), 0)
                                     if cur_cnt >= req_cnt:
                                         rejected.append(f"Row {row_idx} ({raw_em} - {wk_season} {gtype} Wk {wk} {tm}): Already has {cur_cnt}/{req_cnt} required pick(s).")
@@ -1278,24 +1279,55 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 "murph5lax@hotmail.com": "murph5puck@gmail.com",
                                 "lynchworksconstruction@gmail.com": "jlynch43073@gmail.com",
                             }
-                            col_to_week = {
-                                5: 1, 6: 2, 7: 3, 8: 4, 9: 5, 10: 6, 11: 7, 12: 8, 13: 9, 14: 10, 15: 11, 16: 12, 17: 13, 18: 14,
-                                19: 15, 20: 15, 21: 16, 22: 16, 23: 17, 24: 17, 25: 18, 26: 18,
-                                27: 19, 28: 19, 29: 19, 30: 19, 31: 19, 32: 19,
-                                33: 20, 34: 20, 35: 20, 36: 20,
-                                37: 21, 38: 21,
-                                39: 22,
-                            }
 
-                            def is_red_fill(cell) -> bool:
-                                fill = cell.fill
-                                if not fill or not fill.fill_type:
+                            def is_red_rgb(color_obj) -> bool:
+                                if not color_obj:
                                     return False
-                                rgb = str(getattr(fill.start_color, "rgb", "") or "").upper()
-                                if len(rgb) >= 6:
+                                rgb = str(getattr(color_obj, "rgb", "") or "").upper()
+                                if len(rgb) >= 6 and all(ch in "0123456789ABCDEF" for ch in rgb[-6:]):
                                     r_v, g_v, b_v = int(rgb[-6:-4], 16), int(rgb[-4:-2], 16), int(rgb[-2:], 16)
-                                    return r_v > 170 and g_v < 130 and b_v < 130
+                                    return r_v > 165 and g_v < 130 and b_v < 130
                                 return False
+
+                            def is_incorrect_cell(cell) -> bool:
+                                fill = cell.fill
+                                if fill and fill.fill_type and is_red_rgb(fill.start_color):
+                                    return True
+                                font = cell.font
+                                if font and is_red_rgb(font.color):
+                                    return True
+                                return False
+
+                            def build_sheet_col_map(ws) -> dict[int, int]:
+                                """Reads the Player / Email / Wk 1..SB header row dynamically for any historical season layout."""
+                                playoff_map_18 = {"WC": 19, "WILD CARD": 19, "DIV": 20, "DIVISIONAL": 20, "CONF": 21, "CONFERENCE": 21, "SB": 22, "SUPER BOWL": 22}
+                                playoff_map_17 = {"WC": 18, "WILD CARD": 18, "DIV": 19, "DIVISIONAL": 19, "CONF": 20, "CONFERENCE": 20, "SB": 21, "SUPER BOWL": 21}
+                                p_map = playoff_map_17 if target_yr <= 2020 else playoff_map_18
+
+                                for r_i in range(1, min(60, ws.max_row + 1)):
+                                    c1 = str(ws.cell(r_i, 1).value or "").strip().lower()
+                                    c2 = str(ws.cell(r_i, 2).value or "").strip().lower()
+                                    if c1 == "player" and c2 == "email":
+                                        col_map: dict[int, int] = {}
+                                        last_wk: int | None = None
+                                        for c_i in range(5, ws.max_column + 1):
+                                            hdr = str(ws.cell(r_i, c_i).value or "").strip().upper()
+                                            if hdr.startswith("WK"):
+                                                num_m = re.search(r"(\d+)", hdr)
+                                                if num_m:
+                                                    last_wk = int(num_m.group(1))
+                                                    col_map[c_i] = last_wk
+                                            elif hdr in p_map:
+                                                last_wk = p_map[hdr]
+                                                col_map[c_i] = last_wk
+                                            elif not hdr and last_wk is not None:
+                                                # Inherit preceding week across merged/multi-pick columns
+                                                col_map[c_i] = last_wk
+                                        if col_map:
+                                            return col_map
+
+                                # Fallback if header row wasn't matched
+                                return {5 + i: 1 + i for i in range(18)}
 
                             def parse_podium_note(row_vals: list) -> tuple[str, str]:
                                 joined = " ".join(str(v or "") for v in row_vals)
@@ -1318,6 +1350,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 if idx_ws >= len(wb.worksheets):
                                     continue
                                 ws = wb.worksheets[idx_ws]
+                                col_to_week = build_sheet_col_map(ws)
                                 for r_idx in range(1, ws.max_row + 1):
                                     raw_email = str(ws.cell(r_idx, 2).value or "").strip().lower()
                                     email = email_norm.get(raw_email, raw_email)
@@ -1337,7 +1370,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                         if is_so:
                                             clean_tm = f"{clean_tm}_SO"
 
-                                        pick_state = "Incorrect" if is_red_fill(cell) else "Correct"
+                                        pick_state = "Incorrect" if is_incorrect_cell(cell) else "Correct"
                                         out_rows.append([target_yr, game_type, email, wk_num, clean_tm, pick_state, b_status, money_won])
 
                             buf = io.StringIO()
