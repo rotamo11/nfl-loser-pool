@@ -1009,6 +1009,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                     "jack_wood@yahoo.com": "jackwood1@gmail.com",
                                     "jesse.beckwith@consolidated.com": "jesse.beckwith@fidium.com",
                                     "murph5lax@hotmail.com": "murph5puck@gmail.com",
+                                    "lynchworksconstruction@gmail.com": "jlynch43073@gmail.com",
                                 }
                                 now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
                                 ins, rejected = [], []
@@ -1275,6 +1276,7 @@ async def render_admin_view(supabase, user, on_badge_change=None):
                                 "jack_wood@yahoo.com": "jackwood1@gmail.com",
                                 "jesse.beckwith@consolidated.com": "jesse.beckwith@fidium.com",
                                 "murph5lax@hotmail.com": "murph5puck@gmail.com",
+                                "lynchworksconstruction@gmail.com": "jlynch43073@gmail.com",
                             }
                             col_to_week = {
                                 5: 1, 6: 2, 7: 3, 8: 4, 9: 5, 10: 6, 11: 7, 12: 8, 13: 9, 14: 10, 15: 11, 16: 12, 17: 13, 18: 14,
