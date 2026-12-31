@@ -74,6 +74,29 @@ def fmt_money(val) -> str:
 
 CURRENT_SEASON = 2026
 
+def get_historical_required_picks(season: int, week: int, games_in_week: int = 1) -> int:
+    """Returns required picks per week by season:
+    - <= 2018: 1 pick/week all season
+    - 2019: 1 pick Wks 1-12, 2 picks Wk 13+
+    - 2020: 1 pick Wks 1-11, 2 picks Wk 12+
+    - 2021-2024: 1 pick Wks 1-14, 2 picks Wk 15+
+    - >= 2025: 1 pick Wks 1-14, 2 picks Wks 15-18, all playoff games Wks 19+ (6/4/2/1)
+    """
+    if season <= 2018:
+        return 1
+    if season == 2019:
+        return 2 if week >= 13 else 1
+    if season == 2020:
+        return 2 if week >= 12 else 1
+    if 2021 <= season <= 2024:
+        return 2 if week >= 15 else 1
+    if week <= 14:
+        return 1
+    if week <= 18:
+        return 2
+    default_playoff = {19: 6, 20: 4, 21: 2, 22: 1}.get(week, 1)
+    return max(1, games_in_week) if games_in_week > 1 else default_playoff
+
 def get_available_seasons(supabase) -> list[int]:
     """Returns descending list of all seasons in registrations/picks/settings, always including CURRENT_SEASON."""
     seasons = {CURRENT_SEASON}
